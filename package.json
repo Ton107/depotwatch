@@ -2,7 +2,7 @@
   "name": "depotwatch",
   "productName": "Depotwatch",
   "desktopName": "depotwatch.desktop",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Portfolio-Tracker für die Menüleiste: Depot importieren, Tagesperformance, Historie, News-Radar mit festen Regeln, Makro- und Quartalszahlen-Kalender, Investment-Thesen. Alles lokal.",
   "main": "src/main/main.js",
   "author": "Depotwatch contributors",

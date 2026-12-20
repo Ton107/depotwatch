@@ -267,6 +267,9 @@ const claude = {
     }
     throw new Error('Demo: kein echter API-Key');
   },
+  async completeJson(opts) {
+    return JSON.parse(await this.complete(opts));
+  },
 };
 
 module.exports = { yahoo, tradingview, news, logos, claude, pool, forexfactory: async () => [] };

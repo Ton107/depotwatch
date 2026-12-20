@@ -146,20 +146,79 @@ Bei Unsicherheit: typ "sonstiges", faktisch false, gewicht "normal".
 ${lang === 'en' ? 'The headlines may be English or German; the field values stay as listed above.\n' : ''}
 ${list}
 
-Antworte ausschließlich mit einem JSON-Objekt, ohne Text davor oder danach:
+Gib für jede Schlagzeile genau einen Eintrag zurück, in dieser Form:
 {"tags":[{"id":"A1","typ":"zahlen","bezug":"direkt","faktisch":true,"gewicht":"normal"}]}`;
 }
 
+/** First complete {...} starting at `from`, respecting strings; '' if it never closes. */
+function balancedObject(s, from) {
+  let depth = 0, inStr = false, esc = false;
+  for (let i = from; i < s.length; i++) {
+    const c = s[i];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return s.slice(from, i + 1);
+  }
+  return '';
+}
+
+/** Every flat {...} object that parses on its own, for answers whose outer JSON is broken. */
+function salvageObjects(text) {
+  const out = [];
+  for (const m of String(text || '').match(/\{[^{}]*\}/g) || []) {
+    try { const o = JSON.parse(m); if (o && typeof o === 'object') out.push(o); } catch { /* skip this one */ }
+  }
+  return out;
+}
+
+/** JSON object from a model answer: tolerates code fences, text around it and trailing extras. */
 function extractJson(text) {
-  const s = String(text || '');
+  if (text && typeof text === 'object') return text;
+  const s = String(text || '').replace(/```(?:json)?/gi, ' ');
   const start = s.indexOf('{');
   const end = s.lastIndexOf('}');
   if (start < 0 || end <= start) throw new Error('Antwort enthält kein JSON');
-  return JSON.parse(s.slice(start, end + 1));
+  try {
+    return JSON.parse(s.slice(start, end + 1));
+  } catch (e) {
+    const first = balancedObject(s, start);
+    if (first) { try { return JSON.parse(first); } catch { /* fall through */ } }
+    throw new Error('Antwort von Claude war kein gültiges JSON (' + e.message.replace(/ in JSON.*$/, '') + ')');
+  }
 }
 
-function parseTagAnswer(text, ids) {
-  const j = extractJson(text);
+const TAG_SCHEMA = {
+  type: 'object',
+  properties: {
+    tags: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          typ: { type: 'string', enum: TYPS },
+          bezug: { type: 'string', enum: ['direkt', 'indirekt'] },
+          faktisch: { type: 'boolean' },
+          gewicht: { type: 'string', enum: ['hoch', 'normal'] },
+        },
+        required: ['id', 'typ', 'bezug', 'faktisch', 'gewicht'],
+      },
+    },
+  },
+  required: ['tags'],
+};
+
+/** Accepts the parsed tool answer or plain text; a broken text answer is salvaged item by item. */
+function parseTagAnswer(answer, ids) {
+  let j;
+  try {
+    j = extractJson(answer);
+  } catch (e) {
+    const items = salvageObjects(answer).filter((o) => o.id);
+    if (!items.length) throw e;
+    j = { tags: items };
+  }
   const out = {};
   for (const g of Array.isArray(j.tags) ? j.tags : []) {
     const id = String(g?.id || '');
@@ -175,4 +234,4 @@ function parseTagAnswer(text, ids) {
   return out;
 }
 
-module.exports = { FUND, TYPS, STATUS, classify, keywordTag, buildTagPrompt, parseTagAnswer, extractJson, headlineKey, stripSource, nameVariants };
+module.exports = { FUND, TYPS, STATUS, TAG_SCHEMA, classify, keywordTag, buildTagPrompt, parseTagAnswer, extractJson, salvageObjects, headlineKey, stripSource, nameVariants };

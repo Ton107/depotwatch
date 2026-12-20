@@ -251,3 +251,35 @@ test('engine: logos are found without manual work, a typed domain stays', async 
   await engine.autoDomains();
   assert.equal(engine.instruments.US67066G1040.domain, 'example.com');
 });
+
+test('engine: one bad Claude answer does not stop the radar for the whole depot', async () => {
+  const { engine } = makeEngine();
+  engine.importText('s.csv', fs.readFileSync(path.join(__dirname, 'fixtures/traderepublic-sample.csv'), 'utf8'));
+  await engine.resolveSymbols();
+  engine.secrets.getApiKey = () => 'sk-test';
+  // many headlines per position, so the work is split into several Claude requests
+  engine.svc = { ...engine.svc, news: { headlines: async (name) => Array.from({ length: 12 }, (_, i) => ({ title: `${name}: Meldung ${i}`, link: '', date: '2026-12-20' })) } };
+  let calls = 0;
+  engine.svc.claude = {
+    completeJson: async ({ prompt }) => {
+      calls++;
+      const ids = [...prompt.matchAll(/\[(A\d+)\]/g)].map((m) => m[1]);
+      if (calls === 2) throw new Error("Antwort von Claude war kein gültiges JSON (Expected ',' or ']' after array element)");
+      return { tags: ids.map((id) => ({ id, typ: 'kurs', bezug: 'direkt', faktisch: true, gewicht: 'normal' })) };
+    },
+  };
+  await engine.runRadar();
+  const s = engine.snapshot();
+  assert.ok(calls >= 3, 'work is split into several requests');
+  assert.equal(s.radar.items.length, 6);
+  assert.ok(s.radar.items.every((i) => i.status !== 'offen'), 'every position is checked');
+  assert.doesNotMatch(engine.status.radar.msg, /fehlgeschlagen/);
+  assert.match(engine.status.radar.msg, /Schlüsselwort-Regeln/);
+  const byKeywords = Object.values(engine.radar.tags).filter((t) => t.by === 'keywords').length;
+  assert.ok(byKeywords > 0 && byKeywords <= 25);
+  // the next run retries only what Claude could not place
+  calls = 0;
+  await engine.runRadar();
+  assert.equal(Object.values(engine.radar.tags).filter((t) => t.by === 'keywords').length, 0);
+  assert.equal(engine.status.radar.msg, '');
+});

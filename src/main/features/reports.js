@@ -16,6 +16,17 @@ const DAY = 864e5;
 const dayAgo = (n) => cal.localDay(Date.now() - n * DAY);
 const str = (v, n = 600) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
 
+const DEVIL_SCHEMA = {
+  type: 'object',
+  properties: {
+    gegenargumente: { type: 'array', items: { type: 'object', properties: { titel: { type: 'string' }, begruendung: { type: 'string' }, fruehwarnzeichen: { type: 'string' } }, required: ['titel', 'begruendung', 'fruehwarnzeichen'] } },
+    killkriterien: { type: 'array', items: { type: 'object', properties: { kriterium: { type: 'string' }, messbar: { type: 'boolean' }, vorschlag: { type: 'string' } }, required: ['kriterium', 'messbar', 'vorschlag'] } },
+    fehlende_risiken: { type: 'array', items: { type: 'string' } },
+    fragen: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['gegenargumente', 'killkriterien', 'fehlende_risiken', 'fragen'],
+};
+
 module.exports = {
   // ------------------------------------------------------------------ behaviour
   async behaviorReport() {
@@ -228,11 +239,11 @@ Aufgaben:
 4. Stelle drei unbequeme Fragen, die sich der Anleger beantworten sollte.
 
 Regeln: sachlich, auf Deutsch, keine Kauf- oder Verkaufsempfehlung, keine erfundenen Zahlen oder Fakten. Was du nicht sicher weißt, formulierst du als Frage.
-Antworte ausschließlich mit JSON in dieser Form:
+Gib das Ergebnis in dieser Form zurück:
 {"gegenargumente":[{"titel":"…","begruendung":"…","fruehwarnzeichen":"…"}],"killkriterien":[{"kriterium":"…","messbar":true,"vorschlag":"…"}],"fehlende_risiken":["…"],"fragen":["…"]}`;
     let text;
     try {
-      text = await this.svc.claude.complete({ apiKey, model: this.settings.claude.model, prompt, maxTokens: 3000 });
+      text = await this.svc.claude.completeJson({ apiKey, model: this.settings.claude.model, prompt, maxTokens: 3000, schema: DEVIL_SCHEMA });
       this.health.claude = { ok: true, at: Date.now(), msg: 'Advocatus Diaboli' };
     } catch (e) {
       this.health.claude = { ok: false, at: Date.now(), msg: String(e.message || e) };

@@ -23,6 +23,12 @@ const VERSION = require('../../package.json').version;
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const localDay = (ms = Date.now()) => cal.localDay(ms);
 
+const NOTES_SCHEMA = {
+  type: 'object',
+  properties: { notes: { type: 'array', items: { type: 'object', properties: { i: { type: 'integer' }, text: { type: 'string' } }, required: ['i', 'text'] } } },
+  required: ['notes'],
+};
+
 class Engine extends EventEmitter {
   /**
    * @param {object} deps
@@ -619,25 +625,51 @@ class Engine extends EventEmitter {
       const heads = await this.svc.pool(open.map((p) => () => this.svc.news.headlines(this.instruments[p.key]?.displayName || p.name, { assetClass: p.assetClass, lang })), 4);
       if (heads.every((h) => !h || !h.length)) throw new Error('Keine Schlagzeilen geladen. Prüfe die Internetverbindung.');
       const tags = { ...(this.radar.tags || {}) };
+      const apiKey = this.secrets.getApiKey();
+      const wantClaude = !!apiKey && this.settings.radar.useClaude !== false;
       const todo = [];
+      const seen = new Set();
       open.forEach((p, i) => (heads[i] || []).forEach((h) => {
         const k = radarCore.headlineKey(h.title);
-        if (!tags[k] || force) todo.push({ k, title: h.title, instrument: this.instruments[p.key]?.displayName || p.name });
+        if (seen.has(k)) return;
+        seen.add(k);
+        // a headline Claude could not place last time is tried again
+        if (!tags[k] || force || (wantClaude && tags[k].by === 'keywords')) todo.push({ k, title: h.title, instrument: this.instruments[p.key]?.displayName || p.name });
       }));
-      const apiKey = this.secrets.getApiKey();
       let usedClaude = false;
-      if (todo.length && apiKey && this.settings.radar.useClaude !== false) {
-        this.status.radar.msg = `Claude ordnet ${todo.length} neue Schlagzeilen ein …`;
+      let note = '';
+      const fresh = new Set();
+      if (todo.length && wantClaude) {
+        this.status.radar.msg = `Claude ordnet ${todo.length} Schlagzeilen ein …`;
         this.changed();
-        for (let i = 0; i < todo.length; i += 40) {
-          const batch = todo.slice(i, i + 40).map((t, j) => ({ ...t, id: 'A' + (i + j + 1) }));
-          const text = await this.svc.claude.complete({ apiKey, model: this.settings.claude.model, prompt: radarCore.buildTagPrompt(batch, lang) });
-          const parsed = radarCore.parseTagAnswer(text, batch.map((b) => b.id));
-          for (const b of batch) if (parsed[b.id]) tags[b.k] = parsed[b.id];
+        const SIZE = 25;
+        const batches = [];
+        for (let i = 0; i < todo.length; i += SIZE) batches.push(todo.slice(i, i + SIZE).map((t, j) => ({ ...t, id: 'A' + (j + 1) })));
+        const errors = [];
+        let placed = 0;
+        let done = 0;
+        await this.svc.pool(batches.map((batch) => async () => {
+          try {
+            const answer = await this.svc.claude.completeJson({ apiKey, model: this.settings.claude.model, prompt: radarCore.buildTagPrompt(batch, lang), schema: radarCore.TAG_SCHEMA });
+            const parsed = radarCore.parseTagAnswer(answer, batch.map((b) => b.id));
+            for (const b of batch) if (parsed[b.id]) { tags[b.k] = parsed[b.id]; fresh.add(b.k); placed++; }
+          } catch (e) {
+            errors.push(String(e.message || e));
+          }
+          done++;
+          this.status.radar.msg = `Claude ordnet Schlagzeilen ein … ${Math.min(done * SIZE, todo.length)} von ${todo.length}`;
+          this.changed();
+        }), 3);
+        usedClaude = placed > 0;
+        this.health.claude = { ok: !errors.length, at: Date.now(), msg: errors.length ? errors[0] : `Radar: ${placed} Schlagzeilen` };
+        if (errors.length) {
+          note = placed
+            ? `Claude hat ${placed} von ${todo.length} Schlagzeilen eingeordnet, den Rest die Schlüsselwort-Regeln. Beim nächsten Lauf versucht Depotwatch es erneut. Grund: ${errors[0]}`
+            : `Claude war nicht erreichbar, deshalb gelten diesmal die Schlüsselwort-Regeln. Grund: ${errors[0]}`;
         }
-        usedClaude = true;
       }
-      for (const t of todo) if (!tags[t.k] || force) tags[t.k] = radarCore.keywordTag(t.title, t.instrument);
+      // whatever Claude did not place in this run: keep an earlier Claude tag, otherwise the keyword rules
+      for (const t of todo) if (!fresh.has(t.k) && tags[t.k]?.by !== 'claude') tags[t.k] = radarCore.keywordTag(t.title, t.instrument);
       const before = this.radar.list || {};
       const list = {};
       open.forEach((p, i) => { list[p.key] = radarCore.classify(heads[i] || [], tags); });
@@ -648,7 +680,7 @@ class Engine extends EventEmitter {
       if (newly.length && this.settings.notifications.radar) {
         this.notify('Radar: neu bewerten', newly.map((p) => `${this.instruments[p.key]?.displayName || p.name}: ${list[p.key].title}`).join('\n').slice(0, 300), { view: 'radar' });
       }
-      this.status.radar = { running: false, msg: todo.length ? '' : 'Keine neuen Schlagzeilen, Einstufung unverändert.' };
+      this.status.radar = { running: false, msg: note || (todo.length ? '' : 'Keine neuen Schlagzeilen, Einstufung unverändert.') };
     } catch (e) {
       this.status.radar = { running: false, msg: 'Radar fehlgeschlagen: ' + (e.message || e) };
     }
@@ -695,9 +727,9 @@ class Engine extends EventEmitter {
 Fokus des Anlegers: ${this.settings.calendar.focus || 'keiner'}. Keine Empfehlungen, keine erfundenen Zahlen.
 ${todo.map((e, i) => `[${i}] ${e.day} ${e.time || ''} ${e.region} · ${e.title}${e.forecast ? ' · Prognose ' + e.forecast : ''}${e.previous ? ' · zuvor ' + e.previous : ''}`).join('\n')}
 
-Antworte ausschließlich mit JSON: {"notes":[{"i":0,"text":"..."}]}`;
-            const text = await this.svc.claude.complete({ apiKey, model: this.settings.claude.model, prompt, maxTokens: 6000 });
-            const j = radarCore.extractJson(text);
+Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
+            const answer = await this.svc.claude.completeJson({ apiKey, model: this.settings.claude.model, prompt, maxTokens: 6000, schema: NOTES_SCHEMA });
+            const j = radarCore.extractJson(answer);
             for (const n of Array.isArray(j.notes) ? j.notes : []) { const e = todo[Number(n?.i)]; if (e && typeof n.text === 'string') notes[e.id] = n.text.slice(0, 500); }
           } catch (e) { diag.push(`Notizen von Claude fehlgeschlagen (${e.message})`); }
         }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1 – 2026-12-21
+
+### Behoben
+
+- **Radar brach bei großen Depots ab** („Radar fehlgeschlagen: Expected ',' or ']' …“). Claude antwortet jetzt in einer festen Struktur, die die API selbst prüft, statt als freier Text. Die Schlagzeilen gehen in kleineren Paketen an Claude, drei davon gleichzeitig. Scheitert ein Paket, ordnen die Schlüsselwort-Regeln diese Schlagzeilen ein und Claude versucht es beim nächsten Lauf erneut. Alle Positionen werden also immer geprüft.
+- Kalendernotizen und Advocatus Diaboli nutzen dieselbe feste Struktur.
+
 ## 1.3.0 – 2026-12-21
 
 ### Neu

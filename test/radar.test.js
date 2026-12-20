@@ -73,3 +73,26 @@ test('calendar: TradingView mapping, next event, iCalendar export', () => {
   assert.match(ics, /DTSTART;VALUE=DATE:2026122/);
   assert.match(ics, /SUMMARY:★ Kern-PCE/);
 });
+
+test('parseTagAnswer: a broken answer is salvaged item by item instead of failing the radar', () => {
+  const ok = (id) => `{"id":"${id}","typ":"kurs","bezug":"direkt","faktisch":true,"gewicht":"normal"}`;
+  // missing comma between two elements: "Expected ',' or ']' after array element"
+  const broken = `{"tags":[${ok('A1')},${ok('A2')} ${ok('A3')}]}`;
+  assert.throws(() => JSON.parse(broken));
+  assert.deepEqual(Object.keys(parseTagAnswer(broken, ['A1', 'A2', 'A3'])).sort(), ['A1', 'A2', 'A3']);
+  // cut off in the middle of the last element
+  const cut = `{"tags":[${ok('A1')},${ok('A2')},{"id":"A3","typ":"ku`;
+  assert.deepEqual(Object.keys(parseTagAnswer(cut, ['A1', 'A2', 'A3'])).sort(), ['A1', 'A2']);
+  // code fence and a second object after the answer
+  assert.ok(parseTagAnswer('```json\n{"tags":[' + ok('A1') + ']}\n```\nHinweis: {"x":1}', ['A1']).A1);
+  // the structured (tool) answer arrives already parsed
+  assert.equal(parseTagAnswer({ tags: [JSON.parse(ok('A7'))] }, ['A7']).A7.typ, 'kurs');
+  assert.throws(() => parseTagAnswer('kein JSON hier', ['A1']), /kein JSON/);
+});
+
+test('claude service: structured answer is read from the tool call', () => {
+  const { readToolAnswer } = require('../src/services/claude');
+  assert.deepEqual(readToolAnswer({ stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'antwort', input: { tags: [] } }] }), { tags: [] });
+  assert.throws(() => readToolAnswer({ stop_reason: 'max_tokens', content: [] }), /abgeschnitten/);
+  assert.equal(readToolAnswer({ content: [{ type: 'text', text: '{"tags":[]}' }] }), '{"tags":[]}');
+});
