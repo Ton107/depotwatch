@@ -1,5 +1,5 @@
 import { h } from '../lib/dom.js';
-import { dayName, relDay, daysUntil, date } from '../lib/format.js';
+import { dayName, relDay, daysUntil, date, money, big } from '../lib/format.js';
 import { attempt, spinner, card } from '../lib/ui.js';
 
 const open = new Set();
@@ -25,7 +25,7 @@ export function render(root, s, ctx) {
 
   const regions = [...new Set(c.events.map((e) => e.region))];
   const chip = (v, l) => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(filter === v), onclick: () => { filter = v; ctx.rerender(); } }, l);
-  root.append(h('div', { class: 'chips' }, chip('all', 'Alle'), chip('hot', 'Nur wichtige'), chip('earn', 'Meine Quartalszahlen'), regions.filter((r) => r !== 'Unternehmen').map((r) => chip('r:' + r, REGION[r] || r))));
+  root.append(h('div', { class: 'chips' }, chip('all', 'Alle'), chip('hot', 'Nur wichtige'), chip('earn', 'Quartalszahlen'), regions.filter((r) => r !== 'Unternehmen').map((r) => chip('r:' + r, REGION[r] || r))));
 
   const shown = c.events.filter((e) => filter === 'all' || (filter === 'hot' ? e.importance >= 3 : filter === 'earn' ? e.kind === 'earnings' : e.region === filter.slice(2)));
   const body = h('div', null);
@@ -43,11 +43,17 @@ export function render(root, s, ctx) {
     list.append(h('div', { class: 'item click', tabindex: 0, onclick: () => { isOpen ? open.delete(e.id) : open.add(e.id); ctx.rerender(); }, onkeydown: (ev) => { if (ev.key === 'Enter') { isOpen ? open.delete(e.id) : open.add(e.id); ctx.rerender(); } } },
       h('span', { class: 'mute small', style: { width: '44px', fontVariantNumeric: 'tabular-nums' } }, e.time || '–'),
       h('div', { class: 'namecell' }, h('span', { class: 'imp' + (e.importance >= 3 ? ' hi' : ''), 'aria-label': `Wichtigkeit ${e.importance} von 3` }, [1, 2, 3].map((k) => h('i', { class: k <= e.importance ? 'on' : '' }))), h('span', { class: 'title' }, e.title)),
-      h('span', { class: 'tag' + (e.kind === 'earnings' ? ' good' : '') }, REGION[e.region] || e.region),
-      isOpen || e.note ? h('div', { class: 'meta' }, [e.forecast && `Prognose ${e.forecast}`, e.previous && `zuvor ${e.previous}`].filter(Boolean).join(' · ')) : null,
-      isOpen ? h('div', { class: 'body' }, e.note ? h('p', null, e.note) : h('p', { class: 'mute small' }, s.hasApiKey ? 'Keine Notiz.' : 'Mit einem Claude-API-Key schreibt Depotwatch zu jedem Termin, wie er auf Märkte und deine Positionen wirken kann.')) : null));
+      h('span', { class: 'tag' + (e.kind === 'earnings' ? (e.watch ? '' : ' good') : '') }, e.kind === 'earnings' ? (e.watch ? 'Watchlist' : 'Depot') + (e.manual ? ' ✎' : '') : REGION[e.region] || e.region),
+      e.kind === 'earnings'
+        ? (Number.isFinite(e.epsEst) || Number.isFinite(e.revEst) ? h('div', { class: 'meta' }, ['Erwartung:', Number.isFinite(e.epsEst) && `Gewinn je Aktie ${money(e.epsEst, e.currency)}`, Number.isFinite(e.revEst) && `Umsatz ${big(e.revEst, e.currency)}`].filter(Boolean).join(' ')) : null)
+        : isOpen || e.note ? h('div', { class: 'meta' }, [e.forecast && `Prognose ${e.forecast}`, e.previous && `zuvor ${e.previous}`].filter(Boolean).join(' · ')) : null,
+      isOpen ? h('div', { class: 'body' },
+        e.kind === 'earnings'
+          ? h('div', { class: 'actions' }, e.key ? h('button', { class: 'btn small', type: 'button', onclick: (ev) => { ev.stopPropagation(); ctx.go('position', e.key); } }, 'Zur Position') : h('button', { class: 'btn small', type: 'button', onclick: (ev) => { ev.stopPropagation(); ctx.go('watchlist'); } }, 'Zur Watchlist'),
+            h('span', { class: 'mute small' }, e.manual ? 'Von dir eingetragener Termin.' : 'Nach den Zahlen erinnert dich Depotwatch an ein kurzes Review deiner These.'))
+          : e.note ? h('p', null, e.note) : h('p', { class: 'mute small' }, s.hasApiKey ? 'Keine Notiz.' : 'Mit einem Claude-API-Key schreibt Depotwatch zu jedem Termin, wie er auf Märkte und deine Positionen wirken kann.')) : null));
   }
   root.append(h('section', { class: 'card flush', style: { maxHeight: 'none' } }, body));
-  root.append(h('p', { class: 'mute small' }, c.diag || 'Makro-Termine: TradingView (30 Tage), Ersatz Forex Factory. Quartalszahlen: TradingView, Ersatz Yahoo Finance.'));
+  root.append(h('p', { class: 'mute small' }, [c.diag && !/Quartalszahlen/.test(c.diag) ? c.diag : c.diag?.split(' · ').filter((x) => !/Quartalszahlen|TradingView \d|Yahoo \d/.test(x)).join(' · '), s.earnings?.diag].filter(Boolean).join(' · ') || 'Makro-Termine: TradingView (30 Tage), Ersatz Forex Factory. Quartalszahlen: TradingView, Ersatz Yahoo Finance.'));
   if (s.settings.calendar.focus) root.append(card(null, null, h('p', { class: 'small mute' }, 'Dein Fokus für die Einordnung: ', s.settings.calendar.focus, ' ', h('button', { class: 'link small', type: 'button', onclick: () => ctx.go('settings') }, 'ändern'))));
 }

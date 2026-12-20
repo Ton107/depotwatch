@@ -107,3 +107,95 @@ test('engine: watchlist and manual transactions', async () => {
   engine.deleteTransaction(tx.id);
   assert.equal(engine.snapshot().positions.length, 0);
 });
+
+// ---------------------------------------------------------------- 1.1
+
+async function loaded() {
+  const ctx = makeEngine();
+  ctx.engine.importText('s.csv', fs.readFileSync(path.join(__dirname, 'fixtures/traderepublic-sample.csv'), 'utf8'));
+  await ctx.engine.resolveSymbols();
+  await ctx.engine.refreshQuotes();
+  return ctx;
+}
+
+test('engine: longer periods for the overview and the menu bar', async () => {
+  const { engine } = await loaded();
+  assert.equal(engine.snapshot().totals.periods, null, 'unknown until the history is loaded');
+  await engine.portfolioHistory();
+  const p = engine.snapshot().totals.periods;
+  for (const k of ['week', 'month', 'ytd']) assert.ok(Number.isFinite(p[k].pct) && Number.isFinite(p[k].abs), k);
+  // the menu bar reads the same numbers (quiet mode)
+  const { TrayController } = require('../src/main/tray');
+  const snap = engine.snapshot();
+  assert.equal(TrayController.periodTotals(snap, 'week').pct, p.week.pct);
+  assert.equal(TrayController.periodTotals(snap, 'since').abs, snap.totals.unreal);
+});
+
+test('engine: earnings stay in the calendar next to many macro events', async () => {
+  const { engine } = await loaded();
+  await engine.refreshEarnings({ force: true });
+  const day0 = Date.now() + 864e5;
+  engine.calendar.events = Array.from({ length: 700 }, (_, i) => ({ id: 'm' + i, kind: 'macro', ts: day0 + i * 3600e3, day: new Date(day0 + i * 3600e3).toISOString().slice(0, 10), title: 'Termin ' + i, importance: 1, region: 'USA' }));
+  const ev = engine.snapshot().calendar.events;
+  const earn = ev.filter((e) => e.kind === 'earnings');
+  assert.ok(earn.length >= 4, `earnings events: ${earn.length}`);
+  assert.ok(earn.some((e) => e.title === 'Quartalszahlen NVIDIA'));
+  assert.equal(ev.filter((e) => e.kind !== 'earnings').length, 600, 'macro events are capped');
+  const info = engine.snapshot().positions.find((p) => p.symbol === 'ALV.DE').earnings;
+  assert.ok(info.reviewDue, 'Allianz reported three days ago in the demo data');
+});
+
+test('engine: risk classes, manual override, savings plan', async () => {
+  const { engine } = await loaded();
+  await engine.computeRisk({ force: true });
+  assert.equal(engine.classOf('IE00B4L5Y983'), 1, 'world ETF');
+  assert.equal(engine.classOf('BTC'), 5, 'crypto');
+  assert.ok(engine.classOf('US67066G1040') >= 3, 'NVIDIA swings a lot');
+  engine.setRiskClass('DE0008404005', 3);
+  assert.equal(engine.classOf('DE0008404005'), 3);
+  assert.equal(engine.riskInfo('DE0008404005').manual, true);
+  engine.setRiskClass('DE0008404005', null);
+  assert.equal(engine.riskInfo('DE0008404005').manual, false);
+
+  engine.setSettings({ targets: { byClass: { 1: 40, 2: 25, 3: 20, 4: 10, 5: 5 } }, rules: { minOrder: 50 } });
+  const d = engine.distributeSavings(500);
+  assert.equal(d.lines.reduce((a, l) => a + l.amount, 0), 500);
+  const s = engine.snapshot();
+  assert.equal(s.allocation.byRisk.length, 5);
+  assert.ok(Math.abs(s.allocation.byRisk.reduce((a, c) => a + c.pct, 0) - 100) < 1e-6);
+});
+
+test('engine: decision check honours the single-security limit, not for funds', async () => {
+  const { engine } = await loaded();
+  engine.setSettings({ concentrationLimit: 20 });
+  const etf = await engine.decisionCheck({ key: 'IE00B4L5Y983', side: 'buy', amount: 1000 });
+  assert.ok(!etf.checks.some((c) => c.id === 'weight'), 'a broad ETF has no single-security limit');
+  assert.ok(!engine.snapshot().positions.find((p) => p.key === 'IE00B4L5Y983').overLimit);
+  const stock = await engine.decisionCheck({ key: 'US02079K3059', side: 'buy', amount: 5000 });
+  assert.equal(stock.checks.find((c) => c.id === 'weight').status, 'stop');
+  assert.ok(stock.facts.maxAmount > 0);
+  const sell = await engine.decisionCheck({ key: 'US67066G1040', side: 'sell', reason: 'kill' });
+  assert.ok(Number.isFinite(sell.facts.gain));
+  const entry = engine.saveDecision({ side: 'sell', key: 'US67066G1040', name: 'NVIDIA', checks: sell.checks, note: 'Kill-Kriterium' });
+  assert.ok(entry);
+  assert.ok(engine.journal.some((j) => j.template === 'check-sell'));
+});
+
+test('engine: tranche plan for a watchlist idea', async () => {
+  const { engine, notes } = await loaded();
+  await engine.watchAdd({ symbol: 'MSFT', name: 'Microsoft', reason: 'Test', decision: 'beobachten' });
+  const plan = await engine.savePlan({ symbol: 'MSFT', budget: 1500, count: 3, mode: 'price', stepPct: 6 });
+  assert.equal(plan.tranches.length, 3);
+  assert.equal(plan.tranches[0].level, 498, 'starts at the current price');
+  const view = engine.plansView().find((p) => p.id === plan.id);
+  assert.equal(view.doneCount, 0);
+  assert.equal(view.status.reached, true);
+  engine.checkPlans();
+  assert.ok(notes.some(([t]) => /Tranche/.test(t)), 'a reached tranche is reported once');
+  const n = notes.length;
+  engine.checkPlans();
+  assert.equal(notes.length, n);
+  await assert.rejects(engine.savePlan({ symbol: 'MSFT', budget: 0 }), /Budget/);
+  engine.deletePlan(plan.id);
+  assert.equal(engine.plansView().length, 0);
+});

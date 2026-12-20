@@ -1,6 +1,6 @@
 import { h } from '../lib/dom.js';
 import { money, pct, price, cls, num, CLASS_NAMES, STATUS_NAMES, relDay, dayName } from '../lib/format.js';
-import { kpi, logo, card, emptyState } from '../lib/ui.js';
+import { kpi, logo, card, emptyState, riskBadge } from '../lib/ui.js';
 import { chartCard } from '../lib/chartcard.js';
 import { importBox } from './data.js';
 
@@ -41,9 +41,28 @@ export function render(root, s, ctx) {
 
   root.append(h('div', { class: 'grid2', style: { gridTemplateColumns: 'minmax(0,2fr) minmax(0,1fr)' } },
     chartCard({ key: 'portfolio', title: 'Depot', base: B }),
-    h('div', { style: { display: 'grid', gap: '18px', alignContent: 'start' } }, radarCard(s, ctx), nextCard(s, ctx))));
+    h('div', { style: { display: 'grid', gap: '18px', alignContent: 'start' } }, glanceCard(s, ctx), radarCard(s, ctx), nextCard(s, ctx))));
 
   root.append(positionsTable(s, ctx));
+}
+
+/** Longer periods, open tasks and the target allocation at a glance. */
+function glanceCard(s, ctx) {
+  const B = s.base;
+  const pr = s.totals.periods || {};
+  const fig = (label, v) => h('div', { class: 'glance-fig' }, h('span', { class: 'mute small' }, label), v ? h('b', { class: cls(v.abs) }, pct(v.pct)) : h('b', { class: 'mute' }, '–'), v ? h('span', { class: 'small ' + cls(v.abs) }, money(v.abs, B, { sign: true, decimals: 0 })) : null);
+  const tasks = [];
+  const reviews = (s.reviews?.thesis || 0) + (s.reviews?.earnings || 0);
+  if (reviews) tasks.push(h('button', { class: 'task', type: 'button', onclick: () => ctx.go('journal') }, h('span', { class: 'tag warn' }, String(reviews)), `Überprüfung${reviews > 1 ? 'en' : ''} fällig`));
+  const reached = (s.plans || []).filter((p) => !p.complete && p.status?.reached).length;
+  if (reached) tasks.push(h('button', { class: 'task', type: 'button', onclick: () => ctx.go('watchlist') }, h('span', { class: 'tag good' }, String(reached)), `Tranche${reached > 1 ? 'n' : ''} erreicht`));
+  const out = (s.allocation?.byRisk || []).filter((c) => c.status !== 'ok');
+  for (const c of out.slice(0, 2)) tasks.push(h('button', { class: 'task', type: 'button', onclick: () => ctx.go('allocation') }, riskBadge(c.cls, { short: true }), `${c.name}: ${pct(c.pct, { sign: false, decimals: 0 })} statt ${pct(c.target, { sign: false, decimals: 0 })}`));
+  const missing = s.positions.filter((p) => !p.thesis).length;
+  if (missing) tasks.push(h('button', { class: 'task', type: 'button', onclick: () => ctx.go('journal') }, h('span', { class: 'tag' }, String(missing)), `Position${missing > 1 ? 'en' : ''} ohne These`));
+  return card('Auf einen Blick', h('button', { class: 'link', type: 'button', onclick: () => ctx.go('week') }, 'Wochenrückblick'),
+    h('div', { class: 'glance' }, fig('7 Tage', pr.week), fig('30 Tage', pr.month), fig('Seit Jahresbeginn', pr.ytd)),
+    tasks.length ? h('div', { class: 'tasks' }, tasks) : h('p', { class: 'mute small', style: { marginTop: '10px' } }, 'Keine offenen Aufgaben. Zielaufteilung im grünen Bereich.'));
 }
 
 function radarCard(s, ctx) {
@@ -60,7 +79,7 @@ function radarCard(s, ctx) {
 
 function nextCard(s, ctx) {
   const n = s.calendar.next;
-  const mine = (s.calendar.events || []).filter((e) => e.kind === 'earnings').slice(0, 3);
+  const mine = (s.calendar.events || []).filter((e) => e.kind === 'earnings' && !e.watch).slice(0, 3);
   return card('Nächste Termine', h('button', { class: 'link', type: 'button', onclick: () => ctx.go('calendar') }, 'Kalender'),
     n ? h('div', null,
       h('div', { class: 'split' }, h('b', null, n.title), h('span', { class: 'tag ' + (n.importance >= 3 ? 'bad' : '') }, relDay(n.day))),
@@ -79,7 +98,7 @@ export function positionsTable(s, ctx) {
     h('div', { class: 'tablewrap' }, h('table', null,
       h('thead', null, h('tr', null,
         h('th', null, 'Position'), h('th', null, 'Gewicht'), h('th', { class: 'r' }, 'Kurs'),
-        h('th', { class: 'r' }, 'Heute'), h('th', { class: 'r' }, 'Seit Kauf'), h('th', { class: 'r' }, 'Wert'), h('th', null, 'Radar'))),
+        h('th', { class: 'r' }, 'Heute'), h('th', { class: 'r' }, 'Seit Kauf'), h('th', { class: 'r' }, 'Wert'), h('th', null, 'Klasse'), h('th', null, 'Radar'))),
       h('tbody', null, rows.map((p) => h('tr', { class: 'click', tabindex: 0, onclick: () => ctx.go('position', p.key), onkeydown: (e) => { if (e.key === 'Enter') ctx.go('position', p.key); } },
         h('td', null, h('div', { class: 'namecell' }, logo(p), h('div', null, h('b', null, p.name), h('span', { class: 'sub' }, `${CLASS_NAMES[p.assetClass] || ''} · ${num(p.shares, 6)} Stück${p.thesis ? ' · These' : ''}`)))),
         h('td', { style: { minWidth: '120px' } }, h('div', { class: 'split small' }, h('span', { class: p.overLimit ? 'down' : '' }, pct(p.weight, { sign: false, decimals: 1 }))),
@@ -88,5 +107,6 @@ export function positionsTable(s, ctx) {
         h('td', { class: 'r ' + cls(p.dayAbs) }, p.priced ? pct(p.dayPct) : '–', h('span', { class: 'sub' }, p.priced ? money(p.dayAbs, B, { sign: true }) : '')),
         h('td', { class: 'r ' + cls(p.unreal) }, pct(p.unrealPct), h('span', { class: 'sub' }, money(p.unreal, B, { sign: true }))),
         h('td', { class: 'r' }, money(p.value, B), h('span', { class: 'sub' }, `Einstand ${money(p.cost, B, { decimals: 0 })}`)),
+        h('td', null, riskBadge(p.risk, { short: true })),
         h('td', null, p.radar ? h('span', { class: 'nowrap', title: p.radar.title || '' }, h('i', { class: 'dot ' + p.radar.status }), ' ', h('span', { class: 'small' }, STATUS_NAMES[p.radar.status])) : h('span', { class: 'mute small' }, '–'))))))));
 }

@@ -12,6 +12,9 @@ const { Engine } = require('./engine');
 const { TrayController } = require('./tray');
 const services = require('../services');
 const claude = require('../services/claude');
+const { makeTranches } = require('../core/tranches');
+const { QUESTIONS, PROFILES } = require('../core/targets');
+const { CLASSES } = require('../core/risk');
 
 const RENDERER = path.join(__dirname, '..', 'renderer');
 const ASSETS = path.join(__dirname, '..', '..', 'assets');
@@ -122,6 +125,81 @@ function applySettings(s, before = {}) {
     try { app.setLoginItemSettings({ openAtLogin: Boolean(s.openAtLogin), openAsHidden: Boolean(s.startHidden) }); } catch { /* not supported on this platform */ }
   }
   if (before.refreshMinutes !== s.refreshMinutes) schedule();
+  if (before.autoImport?.downloads !== s.autoImport?.downloads) setupDownloadsWatcher();
+  if (before.tray?.period !== s.tray?.period && s.tray?.period !== 'day') engine.portfolioHistory().catch(() => {});
+}
+
+// ------------------------------------------------------------------ automatic import from Downloads
+let dlWatcher = null;
+function setupDownloadsWatcher() {
+  try { dlWatcher?.close(); } catch { /* ignore */ }
+  dlWatcher = null;
+  if (!engine.settings.autoImport?.downloads) { delete engine.health.autoImport; engine.changed(); return; }
+  const dir = app.getPath('downloads');
+  const seen = engine.memo.autoImport || {};
+  const tryFile = (name) => {
+    if (!/\.csv$/i.test(name)) return;
+    const file = path.join(dir, name);
+    let st;
+    try { st = fs.statSync(file); } catch { return; }
+    if (!st.isFile() || st.size < 50 || st.size > 25 * 1024 * 1024) return;
+    const sig = `${st.size}:${Math.round(st.mtimeMs)}`;
+    if (seen[name] === sig) return;
+    seen[name] = sig;
+    engine.memo.autoImport = seen;
+    engine.save('memo');
+    let text;
+    try { text = fs.readFileSync(file, 'utf8'); } catch { return; }
+    const head = text.slice(0, 3000).toLowerCase();
+    if (!(head.includes('transaction_id') && head.includes('category'))) return; // only Trade Republic exports
+    try {
+      const r = engine.importText(name, text);
+      if (r.added) notify('Trade-Republic-Export importiert', `${r.added} neue Buchungen aus „${name}“${r.skipped ? `, ${r.skipped} waren schon da` : ''}.`, { view: 'overview' });
+    } catch (e) {
+      notify('Import fehlgeschlagen', `${name}: ${e.message || e}`, { view: 'data' });
+    }
+  };
+  const pending = new Map();
+  try {
+    dlWatcher = fs.watch(dir, { persistent: false }, (_ev, name) => {
+      if (!name) return;
+      const n = String(name);
+      clearTimeout(pending.get(n));
+      pending.set(n, setTimeout(() => { pending.delete(n); tryFile(n); }, 2500));
+    });
+    for (const name of fs.readdirSync(dir)) {
+      if (!/\.csv$/i.test(name)) continue;
+      try { if (Date.now() - fs.statSync(path.join(dir, name)).mtimeMs < 3 * 864e5) tryFile(name); } catch { /* ignore */ }
+    }
+    engine.health.autoImport = { ok: true, at: Date.now(), msg: `Beobachte ${dir}` };
+  } catch (e) {
+    engine.health.autoImport = { ok: false, at: Date.now(), msg: `Kein Zugriff auf den Downloads-Ordner (${e.code || e.message}). Unter macOS: Systemeinstellungen → Datenschutz & Sicherheit → Dateien und Ordner.` };
+  }
+  engine.changed();
+}
+
+// ------------------------------------------------------------------ annual report as PDF
+let reportReady = null;
+async function printReport(year) {
+  const y = String(year || new Date().getFullYear()).replace(/\D/g, '').slice(0, 4);
+  const pdfWin = new BrowserWindow({
+    show: false, width: 1000, height: 1400,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false },
+  });
+  try {
+    const ready = new Promise((resolve) => { reportReady = resolve; setTimeout(resolve, 8000); });
+    await pdfWin.loadURL(`app://depotwatch/index.html#/report/${y}?print=1`);
+    await ready;
+    await new Promise((r) => setTimeout(r, 300));
+    const pdf = await pdfWin.webContents.printToPDF({ pageSize: 'A4', printBackground: true, margins: { top: 0.45, bottom: 0.45, left: 0.45, right: 0.45 } });
+    const r = await dialog.showSaveDialog(win, { defaultPath: `Depotwatch-Jahresbericht-${y}.pdf`, filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+    if (r.canceled || !r.filePath) return null;
+    fs.writeFileSync(r.filePath, pdf);
+    return r.filePath;
+  } finally {
+    reportReady = null;
+    pdfWin.destroy();
+  }
 }
 
 // ------------------------------------------------------------------ background work
@@ -138,8 +216,12 @@ async function dailyJobs() {
   try {
     if (!engine.ledger.open.length) return;
     if (engine.calendar.fetched !== day) await engine.runCalendar();
+    else await engine.refreshEarnings().catch(() => {});
     engine.morningBriefing();
     if (engine.settings.radar.auto && engine.radar.date !== day) await engine.runRadar();
+    await engine.portfolioHistory().catch(() => {});
+    await engine.computeRisk().catch(() => {});
+    engine.maybeWeeklyNotify();
   } catch { /* status is shown in the UI */ }
 }
 
@@ -224,7 +306,29 @@ const API = {
   },
   openExternal: (url) => { if (/^https?:\/\//i.test(String(url))) shell.openExternal(String(url)); return true; },
   showDataFolder: () => { shell.openPath(path.join(app.getPath('userData'), 'data')); return true; },
-  appInfo: () => ({ version: app.getVersion(), electron: process.versions.electron, platform: process.platform, dataDir: path.join(app.getPath('userData'), 'data'), keychain: secrets.available() }),
+  appInfo: () => ({ version: app.getVersion(), electron: process.versions.electron, platform: process.platform, dataDir: path.join(app.getPath('userData'), 'data'), keychain: secrets.available(), downloads: app.getPath('downloads') }),
+  meta: () => ({ questions: QUESTIONS, profiles: PROFILES, classes: CLASSES }),
+  refreshEarnings: () => engine.refreshEarnings({ force: true }),
+  setEarningsDate: (symbol, day) => engine.setEarningsDate(String(symbol || ''), day || null),
+  earningsReaction: (key) => engine.earningsReaction(key),
+  setRiskClass: (key, cls) => engine.setRiskClass(key, cls),
+  computeRisk: () => engine.computeRisk({ force: true }),
+  profileFor: (answers) => engine.profileFor(answers || {}),
+  distributeSavings: (amount) => engine.distributeSavings(Number(amount) || 0),
+  rebalancePlan: () => engine.rebalancePlan(),
+  riskReport: () => engine.riskReport(),
+  behaviorReport: () => engine.behaviorReport(),
+  decisionCheck: (p) => engine.decisionCheck(p || {}),
+  saveDecision: (p) => engine.saveDecision(p || {}),
+  previewTranches: (p) => makeTranches(p || {}),
+  savePlan: (p) => engine.savePlan(p || {}),
+  deletePlan: (id) => engine.deletePlan(id),
+  weeklyReview: () => engine.weeklyReview(),
+  reportData: (year) => engine.reportData(year),
+  exportReport: (year) => printReport(year),
+  reportReady: () => { reportReady?.(); return true; },
+  devilsAdvocate: (key) => engine.devilsAdvocate(key),
+  testConnections: () => engine.testConnections(),
 };
 
 ipcMain.handle('api', async (event, method, ...args) => {
@@ -258,6 +362,7 @@ app.whenReady().then(() => {
     open: (view, key) => openWindow(view, key),
     refresh: () => engine.refreshQuotes().catch(() => {}),
     setMode: (mode) => engine.setSettings({ tray: { mode } }),
+    setPeriod: (period) => engine.setSettings({ tray: { period } }),
     quit: () => { quitting = true; app.quit(); },
   });
 
@@ -274,7 +379,7 @@ app.whenReady().then(() => {
   createWindow();
   pushState();
   // load a saved API key before the first radar run, then start
-  secrets.init().catch(() => {}).finally(() => { engine.changed(); startup(); });
+  secrets.init().catch(() => {}).finally(() => { engine.changed(); startup(); setupDownloadsWatcher(); });
   powerMonitor.on('resume', () => { engine.refreshQuotes().catch(() => {}); setTimeout(dailyJobs, 5000); });
 });
 

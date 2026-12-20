@@ -2,5 +2,6 @@
 
 - [Import-Formate](import-formate.md): Trade Republic, eigene CSV-Dateien, Bestandslisten
 - [Radar-Regeln](radar-regeln.md): wie die Ampel entscheidet
+- [Risikoklassen, Zielaufteilung und Entscheidungs-Check](risiko-und-regeln.md): Einstufung, Anlageprofile, Sparraten-Verteiler, Regeln, Tranchenplan, Stresstest, Vorlagen
 - [Datenquellen](datenquellen.md): woher Kurse, Nachrichten und Termine kommen
 - [Architektur](architektur.md): Aufbau des Codes

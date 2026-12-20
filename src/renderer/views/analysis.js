@@ -1,11 +1,21 @@
-import { h } from '../lib/dom.js';
-import { money, pct, cls, date, CLASS_NAMES } from '../lib/format.js';
-import { card, logo, kpi } from '../lib/ui.js';
+import { h, clear } from '../lib/dom.js';
+import { money, pct, cls, date, price, CLASS_NAMES } from '../lib/format.js';
+import { card, logo, kpi, riskBadge, spinner, toast } from '../lib/ui.js';
+
+// slow reports (they need price histories) are cached for a few minutes
+const cache = new Map();
+function lazy(box, key, loader, draw, ttl = 10 * 60e3) {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < ttl) { draw(hit.data); return; }
+  box.append(h('p', { class: 'mute' }, spinner(), ' wird berechnet …'));
+  loader().then((d) => { cache.set(key, { at: Date.now(), data: d }); clear(box); draw(d); })
+    .catch((e) => { clear(box).append(h('p', { class: 'mute' }, 'Konnte nicht berechnet werden: ' + String(e?.message || e).replace(/^Error invoking remote method 'api': (Error: )?/, ''))); });
+}
 
 function allocCard(title, rows, limit) {
   return card(title, null, h('div', { class: 'alloc' }, rows.map((r) => h('div', { class: 'row' },
     h('span', { title: r.label }, r.label),
-    h('div', { class: 'bar' + (limit && r.pct > limit ? ' warn' : '') }, h('i', { style: { width: Math.min(100, r.pct).toFixed(1) + '%' } })),
+    h('div', { class: 'bar' + ((r.warn ?? (limit && r.pct > limit)) ? ' warn' : '') }, h('i', { style: { width: Math.min(100, r.pct).toFixed(1) + '%' } })),
     h('span', { class: 'num', style: { textAlign: 'right' } }, pct(r.pct, { sign: false, decimals: 1 }))))));
 }
 
@@ -14,9 +24,9 @@ export function render(root, s, ctx) {
   root.append(h('div', { class: 'page-head' }, h('h1', null, 'Analyse')));
   if (!s.positions.length) { root.append(h('p', { class: 'mute' }, 'Noch keine Positionen.')); return; }
   const lim = s.settings.concentrationLimit;
-  const posRows = s.positions.map((p) => ({ label: p.name, pct: p.weight }));
+  const posRows = s.positions.map((p) => ({ label: p.name, pct: p.weight, warn: Boolean(p.overLimit) }));
   root.append(h('div', { class: 'grid2' },
-    allocCard(`Gewichtung${lim ? ` (Grenze ${lim} %)` : ''}`, posRows, lim),
+    allocCard(`Gewichtung${lim ? ` (Grenze je Einzelwert ${lim} %)` : ''}`, posRows, lim),
     h('div', { style: { display: 'grid', gap: '18px', alignContent: 'start' } },
       allocCard('Anlageklassen', s.allocation.byClass),
       allocCard('Währungen (Kursnotiz)', s.allocation.byCurrency),
@@ -56,8 +66,83 @@ export function render(root, s, ctx) {
       h('header', null, h('h2', null, `Verkaufte Positionen (${s.closed.length})`), h('div', { class: 'grow' }), h('span', { class: cls(total) + ' num' }, `realisiert ${money(total, B, { sign: true })}`)),
       table));
   }
+  // ---------------------------------------------------------------- risk and stress test
+  const riskBox = h('div', { style: { display: 'grid', gap: '18px' } });
+  root.append(h('div', { class: 'page-head' }, h('h2', null, 'Risiko und Stresstest'), h('div', { class: 'grow' }),
+    h('button', { class: 'link small', type: 'button', onclick: () => ctx.go('allocation') }, 'Zielaufteilung nach Risikoklassen'),
+    h('button', { class: 'link small', type: 'button', onclick: () => { cache.delete('risk'); ctx.rerender(); } }, 'Neu berechnen')), riskBox);
+  lazy(riskBox, 'risk', () => ctx.api.riskReport(), (r) => drawRisk(riskBox, r, s, ctx));
+
+  // ---------------------------------------------------------------- behaviour mirror
+  const behBox = h('div', { style: { display: 'grid', gap: '18px' } });
+  root.append(h('div', { class: 'page-head' }, h('h2', null, 'Verhaltens-Spiegel'), h('div', { class: 'grow' }), h('span', { class: 'mute small' }, 'Was deine Buchungen über deine Gewohnheiten verraten.')), behBox);
+  lazy(behBox, 'behavior:' + s.transactionsCount, () => ctx.api.behaviorReport(), (b) => drawBehavior(behBox, b, s, ctx));
+
   root.append(h('div', { class: 'kpis', style: { gridTemplateColumns: 'repeat(3,minmax(0,1fr))' } },
     kpi('Cash (aus Buchungen berechnet)', money(s.totals.cash, B), 'Kontostand laut Import'),
     kpi('Positionen', String(s.positions.length), `${s.closed.length} verkauft`),
     kpi('Größte Position', s.positions[0] ? pct(s.positions[0].weight, { sign: false, decimals: 1 }) : '–', s.positions[0]?.name || '')));
+}
+
+const p0 = (v) => (Number.isFinite(v) ? pct(v * 100, { sign: false, decimals: 0 }) : '–');
+const p1 = (v) => (Number.isFinite(v) ? pct(v * 100, { decimals: 1 }) : '–');
+
+function drawRisk(box, r, s, ctx) {
+  const B = s.base;
+  const y = r.year || {};
+  box.append(h('div', { class: 'kpis' },
+    kpi('Schwankung 1 Jahr', p0(y.vol), Number.isFinite(y.benchVol) ? `${r.benchName}: ${p0(y.benchVol)}` : 'jährlich, aus Tagesrenditen'),
+    kpi('Größter Rückgang', p1(y.maxDrawdown), y.drawdownFrom ? `${date(y.drawdownFrom)} bis ${date(y.drawdownTo)}` : '', cls(y.maxDrawdown)),
+    kpi('Abstand zum Hoch', p1(y.currentDrawdown), Number.isFinite(y.benchMaxDrawdown) ? `Index größter Rückgang ${p1(y.benchMaxDrawdown)}` : '', cls(y.currentDrawdown)),
+    kpi('Beta zum Index', Number.isFinite(y.beta) ? y.beta.toLocaleString('de-DE', { maximumFractionDigits: 2 }) : '–', Number.isFinite(y.corr) ? `Korrelation ${y.corr.toLocaleString('de-DE', { maximumFractionDigits: 2 })}` : '1 = schwankt wie der Index'),
+    kpi('Schlechtester Tag', y.worstDay ? p1(y.worstDay.r) : '–', y.worstDay ? date(y.worstDay.day) + (y.bestDay ? ` · bester ${p1(y.bestDay.r)}` : '') : '', 'down')));
+  const total = s.totals.value;
+  box.append(h('section', { class: 'card flush' },
+    h('header', null, h('h2', null, 'Stresstest'), h('div', { class: 'grow' }), h('span', { class: 'mute small' }, 'grobe Schätzung, keine Prognose')),
+    h('div', { class: 'list' }, r.stress.map((x) => h('div', { class: 'item' },
+      h('span', { class: 'stress-pct ' + (x.loss < 0 ? 'down' : 'mute') }, x.loss ? pct(x.pct, { decimals: 1 }) : '–'),
+      h('div', null, h('div', { class: 'title' }, x.title), h('div', { class: 'small mute' }, x.text)),
+      h('div', { class: 'r' }, h('b', { class: x.loss < 0 ? 'down' : '' }, money(x.loss, B, { sign: true, decimals: 0 })), h('div', { class: 'small mute' }, `danach ${money(x.after, B, { decimals: 0 })}`)),
+      x.detail.length ? h('div', { class: 'meta' }, 'Am stärksten betroffen: ' + x.detail.slice(0, 3).map((d) => `${d.name} ${money(d.loss, B, { sign: true, decimals: 0 })}`).join(' · ')) : null))),
+    h('p', { class: 'mute small', style: { padding: '0 18px 16px' } }, `Bei einem Depotwert von ${money(total, B, { decimals: 0 })}. Die Werte zeigen, wie verwundbar das Depot gegenüber einzelnen Risiken ist, nicht was passieren wird.`)));
+  box.append(h('section', { class: 'card flush' },
+    h('header', null, h('h2', null, 'Risiko je Position')),
+    h('div', { class: 'tablewrap' }, h('table', null,
+      h('thead', null, h('tr', null, h('th', null, 'Position'), h('th', null, 'Klasse'), h('th', { class: 'r' }, 'Gewicht'), h('th', { class: 'r' }, 'Schwankung'), h('th', { class: 'r' }, 'Größter Rückgang'), h('th', { class: 'r' }, 'Beta'))),
+      h('tbody', null, r.positions.sort((a, b) => (b.vol || 0) - (a.vol || 0)).map((p) => h('tr', { class: 'click', onclick: () => ctx.go('position', p.key) },
+        h('td', null, h('div', { class: 'namecell' }, logo(p), h('b', null, p.name))),
+        h('td', null, riskBadge(p.cls)),
+        h('td', { class: 'r' }, pct(p.weight, { sign: false, decimals: 1 })),
+        h('td', { class: 'r' }, p0(p.vol)),
+        h('td', { class: 'r down' }, Number.isFinite(p.mdd) ? p1(p.mdd) : '–'),
+        h('td', { class: 'r' }, Number.isFinite(p.beta) ? p.beta.toLocaleString('de-DE', { maximumFractionDigits: 2 }) : '–'))))))));
+  if (r.unpriced?.length) box.append(h('p', { class: 'mute small' }, `Ohne Kurshistorie (zum Einstand gerechnet): ${r.unpriced.join(', ')}`));
+}
+
+function drawBehavior(box, b, s, ctx) {
+  const B = s.base;
+  if (b.insights.length) box.append(h('div', { style: { display: 'grid', gap: '8px' } }, b.insights.map((i) => h('div', { class: 'notice ' + (i.tone === 'good' ? 'good' : i.tone === 'warn' ? '' : 'info') }, i.text))));
+  else box.append(h('p', { class: 'mute' }, 'Für Aussagen über dein Verhalten braucht es noch ein paar Verkäufe.'));
+  const hd = b.holding;
+  box.append(h('div', { class: 'grid2' },
+    card('Haltedauer verkaufter Stücke', null, h('dl', { class: 'stat-list' },
+      h('dt', null, 'Gewinner'), h('dd', { class: 'up' }, Number.isFinite(hd.winnersDays) ? `${Math.round(hd.winnersDays)} Tage (${hd.winners})` : '–'),
+      h('dt', null, 'Verlierer'), h('dd', { class: 'down' }, Number.isFinite(hd.losersDays) ? `${Math.round(hd.losersDays)} Tage (${hd.losers})` : '–')),
+      h('p', { class: 'mute small', style: { marginTop: '8px' } }, 'Durchschnitt nach eingesetztem Geld, je verkauftem Teilstück (FIFO).')),
+    card('Kosten und Aktivität', null, h('dl', { class: 'stat-list' },
+      h('dt', null, 'Gebühren gesamt'), h('dd', null, money(b.fees.total, B)),
+      h('dt', null, 'in % des Kaufvolumens'), h('dd', null, pct(b.fees.pct, { sign: false, decimals: 2 })),
+      h('dt', null, 'Käufe / Verkäufe'), h('dd', null, `${b.fees.buys} / ${b.fees.sells}`),
+      h('dt', null, 'Käufe unter 200 €'), h('dd', null, String(b.fees.smallBuys)),
+      ...Object.entries(b.fees.byYear).sort().reverse().slice(0, 3).flatMap(([y, v]) => [h('dt', null, `Gebühren ${y}`), h('dd', null, money(v, B))])))));
+  const sales = b.sales.filter((x) => Number.isFinite(x.afterPct));
+  if (sales.length) box.append(h('section', { class: 'card flush' },
+    h('header', null, h('h2', null, 'Was haben verkaufte Aktien seitdem gemacht?'), h('div', { class: 'grow' }),
+      Number.isFinite(b.salesSummary.missed) ? h('span', { class: 'num ' + cls(-b.salesSummary.missed) }, b.salesSummary.missed > 0 ? `${money(b.salesSummary.missed, B, { decimals: 0 })} liegen gelassen` : `${money(-b.salesSummary.missed, B, { decimals: 0 })} Verlust vermieden`) : null),
+    h('div', { class: 'tablewrap' }, h('table', null,
+      h('thead', null, h('tr', null, h('th', null, 'Verkauf'), h('th', null, 'Position'), h('th', { class: 'r' }, 'Verkauft zu'), h('th', { class: 'r' }, 'Heute'), h('th', { class: 'r' }, 'Seitdem'), h('th', { class: 'r' }, 'Unterschied'))),
+      h('tbody', null, sales.map((x) => h('tr', { class: 'click', onclick: () => ctx.go('position', x.key) },
+        h('td', null, date(x.date)), h('td', null, x.name), h('td', { class: 'r' }, price(x.price, B)), h('td', { class: 'r' }, price(x.now, B)),
+        h('td', { class: 'r ' + cls(x.afterPct) }, pct(x.afterPct)),
+        h('td', { class: 'r ' + cls(-x.missed) }, money(x.missed, B, { sign: true, decimals: 0 })))))))));
 }

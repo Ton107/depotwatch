@@ -13,7 +13,11 @@ const METHODS = [
   'watchAdd', 'watchUpdate', 'watchRemove',
   'setSettings', 'setApiKey', 'clearApiKey', 'testApiKey',
   'exportPositions', 'exportTransactions', 'backup', 'restore', 'resetAll',
-  'openExternal', 'showDataFolder', 'appInfo',
+  'openExternal', 'showDataFolder', 'appInfo', 'meta',
+  'refreshEarnings', 'setEarningsDate', 'earningsReaction', 'setRiskClass', 'computeRisk', 'profileFor',
+  'distributeSavings', 'rebalancePlan', 'riskReport', 'behaviorReport', 'decisionCheck', 'saveDecision',
+  'previewTranches', 'savePlan', 'deletePlan', 'weeklyReview', 'reportData', 'exportReport', 'reportReady',
+  'devilsAdvocate', 'testConnections',
 ];
 
 const api = {};

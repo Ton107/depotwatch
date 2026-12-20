@@ -41,7 +41,9 @@ class Engine extends EventEmitter {
       radar: { running: false, msg: '' },
       calendar: { running: false, msg: '' },
       symbols: { running: false, msg: '' },
+      earnings: { running: false, msg: '' },
     };
+    this.health = {};
     this.chartCache = new Map();
     this.load();
   }
@@ -63,6 +65,12 @@ class Engine extends EventEmitter {
     this.logos = s.get('cache-logos', {});
     this.memo = s.get('memo', { notified: {} });
     this.importLog = s.get('import-log', null);
+    this.plans = s.get('plans', []);
+    this.earnings = s.get('cache-earnings', { at: 0, bySymbol: {}, diag: '' });
+    this.earningsManual = s.get('earnings-manual', {});
+    this.risk = s.get('cache-risk', { day: null, byKey: {} });
+    // earnings used to live in the calendar cache; they are built from the earnings cache now
+    if (Array.isArray(this.calendar.events)) this.calendar.events = this.calendar.events.filter((e) => e.kind !== 'earnings');
     this.recompute();
   }
 
@@ -72,6 +80,7 @@ class Engine extends EventEmitter {
       journal: this.journal, alerts: this.alerts, watchlist: this.watchlist, 'cache-quotes': this.quotes,
       'cache-daily': this.daily, 'cache-radar': this.radar, 'cache-calendar': this.calendar,
       'cache-logos': this.logos, memo: this.memo, 'import-log': this.importLog,
+      plans: this.plans, 'cache-earnings': this.earnings, 'earnings-manual': this.earningsManual, 'cache-risk': this.risk,
     };
     this.store.set(name, map[name]);
   }
@@ -122,6 +131,7 @@ class Engine extends EventEmitter {
       if (s) syms.add(s);
     }
     for (const w of this.watchlist) if (w.symbol) syms.add(w.symbol);
+    for (const p of this.plans || []) if (p.active !== false && p.symbol) syms.add(p.symbol);
     if (this.settings.benchmark?.symbol) syms.add(this.settings.benchmark.symbol);
     return [...syms];
   }
@@ -173,7 +183,10 @@ class Engine extends EventEmitter {
     ins.symbolSource = 'manual';
     this.save('instruments');
     this.chartCache.clear();
+    if (this.risk.byKey) delete this.risk.byKey[key];
     await this.refreshQuotes();
+    this.scheduleEarnings(500);
+    this.scheduleRisk(1000);
   }
 
   async setInstrument(key, patch) {
@@ -226,8 +239,11 @@ class Engine extends EventEmitter {
       msg: ok === 0 ? 'Keine Kurse geladen. Prüfe die Internetverbindung.' : (ok < all.length ? `${all.length - ok} Kurse fehlen.` : ''),
     };
     this.save('cache-quotes');
+    this.health.quotes = { ok: ok > 0, at: Date.now(), msg: ok ? `${ok} von ${all.length} Kursen` : 'Keine Kurse geladen' };
     this.checkAlerts();
     this.checkDayMoves();
+    this.checkPlans();
+    this.checkWatchTargets();
     this.changed();
   }
 
@@ -285,13 +301,17 @@ class Engine extends EventEmitter {
 
     // radar / calendar decorations
     const radarList = this.radar.list || {};
-    const nextEarn = {};
-    for (const e of cal.upcoming(this.calendar.events)) if (e.kind === 'earnings' && !nextEarn[e.key]) nextEarn[e.key] = e.day;
+    const plans = this.plansView();
     for (const r of positions) {
       r.radar = radarList[r.key] ? { status: radarList[r.key].status, title: radarList[r.key].title } : null;
-      r.nextEarnings = nextEarn[r.key] || null;
+      r.earnings = this.earningsInfo(r.key, r.symbol);
+      r.nextEarnings = r.earnings?.next || null;
+      r.risk = this.riskInfo(r.key);
+      r.change = { week: this.positionChangeSince(r, localDay(Date.now() - 7 * 864e5)), month: this.positionChangeSince(r, localDay(Date.now() - 30 * 864e5)) };
+      const plan = plans.find((pl) => pl.active !== false && !pl.complete && (pl.key ? pl.key === r.key : pl.symbol === r.symbol));
+      r.plan = plan ? { id: plan.id, done: plan.doneCount, total: plan.total, next: plan.next, status: plan.status } : null;
       r.bench = bench[r.key] || null;
-      r.overLimit = this.settings.concentrationLimit > 0 && r.weight > this.settings.concentrationLimit;
+      r.overLimit = this.settings.concentrationLimit > 0 && r.assetClass !== 'FUND' && r.weight > this.settings.concentrationLimit;
       r.alerts = this.alerts.filter((a) => a.key === r.key && a.active).length;
       delete r.lots;
     }
@@ -304,14 +324,17 @@ class Engine extends EventEmitter {
     const CLASS = { STOCK: 'Aktien', FUND: 'ETFs & Fonds', CRYPTO: 'Krypto', DERIVATIVE: 'Derivate', BOND: 'Anleihen', OTHER: 'Sonstige' };
 
     const warnings = [...this.ledger.warnings];
-    for (const r of positions) if (r.overLimit) warnings.push(`${r.name} macht ${r.weight.toLocaleString('de-DE', { maximumFractionDigits: 1 })} % des Depots aus (deine Grenze: ${this.settings.concentrationLimit} %).`);
+    for (const r of positions) if (r.overLimit) warnings.push(`${r.name} macht ${r.weight.toLocaleString('de-DE', { maximumFractionDigits: 1 })} % des Depots aus (deine Grenze pro Einzelwert: ${this.settings.concentrationLimit} %).`);
     if (unpriced.length) warnings.push(`Ohne aktuellen Kurs (zum Einstand bewertet): ${unpriced.map((r) => r.name).join(', ')}.`);
     if (this.status.symbols.msg) warnings.push(this.status.symbols.msg);
 
     const taxYears = {};
     for (const [y, v] of Object.entries(this.ledger.years)) taxYears[y] = { ...v, estimate: estimateYear(v, this.settings.tax) };
 
-    const upcomingEvents = cal.upcoming(this.calendar.events).slice(0, 120).map((e) => ({ ...e, note: this.calendar.notes?.[e.id] || '' }));
+    // earnings are always kept: they lie further out than the 30 days of macro events
+    const upcomingAll = cal.upcoming([...(this.calendar.events || []).filter((e) => e.kind !== 'earnings'), ...this.earningsEvents()]);
+    const keepIds = new Set([...upcomingAll.filter((e) => e.kind !== 'earnings').slice(0, 600), ...upcomingAll.filter((e) => e.kind === 'earnings')].map((e) => e.id));
+    const upcomingEvents = upcomingAll.filter((e) => keepIds.has(e.id)).map((e) => ({ ...e, note: this.calendar.notes?.[e.id] || '' }));
     const radarItems = positions.map((r) => ({ key: r.key, name: r.name, logo: r.logo, weight: r.weight, ...(radarList[r.key] || { status: 'offen', heads: [], title: '' }) }));
     const counts = radarItems.reduce((m, x) => ((m[x.status] = (m[x.status] || 0) + 1), m), {});
 
@@ -336,17 +359,24 @@ class Engine extends EventEmitter {
         positions: positions.length, unpriced: unpriced.length,
         benchDiff: Object.values(bench).reduce((a, b) => a + b.diff, 0),
         benchCovered: Object.keys(bench).length,
+        periods: this.periodChanges({ dayAbs, dayPct: prevValue ? (dayAbs / prevValue) * 100 : 0 }),
       },
       positions,
       closed: this.ledger.closed.map((p) => ({ key: p.key, name: this.instruments[p.key]?.displayName || p.name, assetClass: p.assetClass, realized: p.realized, dividends: p.dividends, lastActivity: p.lastActivity, invested: p.invested })).sort((a, b) => (b.lastActivity || '').localeCompare(a.lastActivity || '')),
       allocation: {
+        ...this.allocationView(positions),
         byClass: group((r) => CLASS[r.assetClass] || 'Sonstige'),
         byCurrency: group((r) => major(r.quoteCurrency || base).cur || base),
         byRegion: group((r) => r.region),
       },
       warnings,
       radar: { date: this.radar.date, at: this.radar.at, usedClaude: this.radar.usedClaude, items: radarItems, counts, running: this.status.radar.running, msg: this.status.radar.msg },
-      calendar: { fetched: this.calendar.fetched, diag: this.calendar.diag, events: upcomingEvents, next: cal.nextImportant(upcomingEvents), running: this.status.calendar.running, msg: this.status.calendar.msg },
+      calendar: { fetched: this.calendar.fetched, diag: this.calendar.diag, events: upcomingEvents, next: cal.nextImportant(upcomingEvents), running: this.status.calendar.running || this.status.earnings.running, msg: this.status.calendar.msg },
+      earnings: { at: this.earnings.at, diag: this.earnings.diag, running: this.status.earnings.running },
+      plans,
+      taxPlan: this.taxPlan(positions),
+      health: this.health,
+      reviews: { thesis: positions.filter((r) => r.reviewDue).length, earnings: positions.filter((r) => r.earnings?.reviewDue).length },
       theses: this.theses,
       journal: this.journal.slice().sort((a, b) => b.date.localeCompare(a.date)),
       alerts: this.alerts,
@@ -396,6 +426,8 @@ class Engine extends EventEmitter {
     (async () => {
       await this.resolveSymbols();
       await this.refreshQuotes();
+      this.scheduleEarnings(500);
+      this.scheduleRisk(1500);
       await this.ensureLogos();
     })().catch(() => {});
   }
@@ -415,8 +447,10 @@ class Engine extends EventEmitter {
     const c = this.daily[symbol];
     const today = localDay();
     if (c && c.from <= fromDay && c.fetched === today) return c;
-    const res = await this.svc.yahoo.daily(symbol, fromDay);
-    this.daily[symbol] = { from: fromDay, fetched: today, currency: res.currency, series: res.series };
+    // never shorten a cached series: fetch from the earlier of both starts
+    const from = c && c.from < fromDay ? c.from : fromDay;
+    const res = await this.svc.yahoo.daily(symbol, from);
+    this.daily[symbol] = { from, fetched: today, currency: res.currency, series: res.series };
     this.save('cache-daily');
     return this.daily[symbol];
   }
@@ -630,31 +664,17 @@ class Engine extends EventEmitter {
         const raw = await this.svc.tradingview.economicCalendar(from.getTime(), from.getTime() + 31 * 864e5, this.settings.calendar.countries);
         macro = cal.fromTradingView(raw, { countries: this.settings.calendar.countries });
         diag.push(`TradingView: ${macro.length} Makro-Termine`);
-      } catch (e) { diag.push(`TradingView nicht erreichbar (${e.message})`); }
+        this.health.macro = { ok: true, at: Date.now(), msg: `${macro.length} Termine (TradingView)` };
+      } catch (e) { diag.push(`TradingView nicht erreichbar (${e.message})`); this.health.macro = { ok: false, at: Date.now(), msg: String(e.message || e) }; }
       if (!macro.length && this.svc.forexfactory) {
         try { macro = cal.fromForexFactory(await this.svc.forexfactory()); diag.push(`Forex Factory: ${macro.length}`); } catch (e) { diag.push(`Forex Factory nicht erreichbar (${e.message})`); }
       }
       macro = macro.filter((e) => e.ts >= now - 3600e3);
 
-      // earnings of open stock positions
-      const stocks = this.ledger.open.filter((p) => p.assetClass === 'STOCK' && this.instruments[p.key]?.symbol);
-      const found = {};
-      const tvMap = {};
-      for (const p of stocks) for (const c of tradingViewCandidates(this.instruments[p.key].symbol)) tvMap[c] = p.key;
-      let tvN = 0, yN = 0;
-      try {
-        const res = await this.svc.tradingview.nextEarnings(Object.keys(tvMap));
-        for (const [s, ms] of Object.entries(res)) if (tvMap[s] && !found[tvMap[s]]) { found[tvMap[s]] = ms; tvN++; }
-      } catch (e) { diag.push(`TradingView-Quartalszahlen nicht erreichbar (${e.message})`); }
-      const missing = stocks.filter((p) => !found[p.key]);
-      if (missing.length) {
-        const r = await this.svc.pool(missing.map((p) => () => this.svc.yahoo.nextEarnings(this.instruments[p.key].symbol)), 3);
-        missing.forEach((p, i) => { if (r[i]) { found[p.key] = r[i]; yN++; } });
-      }
-      const maxDay = localDay(now + (this.settings.calendar.earningsDays || 100) * 864e5);
-      const earnings = Object.entries(found).map(([k, ms]) => cal.earningsEntry(k, this.instruments[k]?.displayName || this.ledger.open.find((p) => p.key === k)?.name || k, ms))
-        .filter((e) => e.day >= localDay(now) && e.day <= maxDay);
-      diag.push(`Quartalszahlen: ${Object.keys(found).length} von ${stocks.length} Aktien gefunden${tvN || yN ? ` (${[tvN && `${tvN} TradingView`, yN && `${yN} Yahoo`].filter(Boolean).join(', ')})` : ''}`);
+      // earnings come from their own cache (see features/earnings.js)
+      await this.refreshEarnings({ force: true }).catch(() => {});
+      const earnings = this.earningsEvents();
+      diag.push(this.earnings.diag || '');
 
       const events = [...macro, ...earnings].sort((a, b) => a.ts - b.ts);
       const notes = { ...(this.calendar.notes || {}) };
@@ -678,7 +698,7 @@ Antworte ausschließlich mit JSON: {"notes":[{"i":0,"text":"..."}]}`;
         }
       }
       const keepIds = new Set(events.map((e) => e.id));
-      this.calendar = { fetched: localDay(), at: Date.now(), events, diag: diag.join(' · '), notes: Object.fromEntries(Object.entries(notes).filter(([k]) => keepIds.has(k))) };
+      this.calendar = { fetched: localDay(), at: Date.now(), events: macro, diag: diag.filter(Boolean).join(' · '), notes: Object.fromEntries(Object.entries(notes).filter(([k]) => keepIds.has(k))) };
       this.save('cache-calendar');
       this.status.calendar = { running: false, msg: events.length ? '' : 'Keine Termine gefunden. ' + diag.join(' · ') };
     } catch (e) {
@@ -689,7 +709,7 @@ Antworte ausschließlich mit JSON: {"notes":[{"i":0,"text":"..."}]}`;
   }
 
   calendarIcs({ onlyImportant = false } = {}) {
-    const events = cal.upcoming(this.calendar.events).filter((e) => !onlyImportant || e.importance >= 3 || e.kind === 'earnings')
+    const events = cal.upcoming([...this.calendar.events.filter((e) => e.kind !== 'earnings'), ...this.earningsEvents()]).filter((e) => !onlyImportant || e.importance >= 3 || e.kind === 'earnings')
       .map((e) => ({ ...e, note: this.calendar.notes?.[e.id] || '' }));
     return cal.toIcs(events);
   }
@@ -727,7 +747,7 @@ Antworte ausschließlich mit JSON: {"notes":[{"i":0,"text":"..."}]}`;
     if (!this.settings.notifications.calendarDay) return;
     const today = localDay();
     if (this.memo.notified.calendarDay === today) return;
-    const events = cal.upcoming(this.calendar.events).filter((e) => e.day === today && (e.importance >= 3 || e.kind === 'earnings'));
+    const events = cal.upcoming([...this.calendar.events.filter((e) => e.kind !== 'earnings'), ...this.earningsEvents()]).filter((e) => e.day === today && (e.importance >= 3 || (e.kind === 'earnings' && !e.watch)));
     this.memo.notified.calendarDay = today;
     this.save('memo');
     if (events.length) this.notify('Heute wichtig', events.map((e) => `${e.time ? e.time + ' ' : ''}${e.title}`).join(' · ').slice(0, 300), { view: 'calendar' });
@@ -749,11 +769,23 @@ Antworte ausschließlich mit JSON: {"notes":[{"i":0,"text":"..."}]}`;
 
   // ------------------------------------------------------------------ thesis & journal
   saveThesis(key, t) {
+    const old = this.theses[key] || {};
+    const kill = (Array.isArray(t.kill) ? t.kill : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 12);
+    const months = Math.max(0, Math.min(36, Number(t.reviewMonths ?? old.reviewMonths) || 0));
+    let reviewDate = /^\d{4}-\d{2}-\d{2}$/.test(t.reviewDate || '') ? t.reviewDate : '';
+    if (!reviewDate && months) { const d = new Date(); d.setMonth(d.getMonth() + months); reviewDate = localDay(d.getTime()); }
+    const status = t.killStatus && typeof t.killStatus === 'object' ? t.killStatus : old.killStatus || {};
     this.theses[key] = {
-      thesis: String(t.thesis || '').slice(0, 4000),
-      kill: (Array.isArray(t.kill) ? t.kill : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 12),
+      thesis: String(t.thesis || '').slice(0, 6000),
+      kill,
+      killStatus: Object.fromEntries(Object.entries(status).filter(([k, v]) => kill.includes(k) && ['ok', 'wackelt', 'verletzt'].includes(v))),
+      kpis: (Array.isArray(t.kpis) ? t.kpis : old.kpis || []).map((x) => String(x).trim()).filter(Boolean).slice(0, 10),
+      type: String(t.type ?? old.type ?? '').slice(0, 30),
       horizon: String(t.horizon || '').slice(0, 40),
-      reviewDate: /^\d{4}-\d{2}-\d{2}$/.test(t.reviewDate || '') ? t.reviewDate : '',
+      reviewMonths: months,
+      reviewDate,
+      lastReview: t.lastReview || old.lastReview || null,
+      lastOutcome: t.lastOutcome || old.lastOutcome || null,
       conviction: Math.max(1, Math.min(5, Number(t.conviction) || 3)),
       updatedAt: new Date().toISOString(),
     };
@@ -762,7 +794,12 @@ Antworte ausschließlich mit JSON: {"notes":[{"i":0,"text":"..."}]}`;
   }
 
   addJournal(e) {
-    const item = { id: uid(), key: e.key || '', date: e.date && /^\d{4}-\d{2}-\d{2}/.test(e.date) ? e.date : new Date().toISOString(), kind: ['note', 'review', 'decision'].includes(e.kind) ? e.kind : 'note', text: String(e.text || '').trim().slice(0, 4000) };
+    const item = {
+      id: uid(), key: e.key || '', date: e.date && /^\d{4}-\d{2}-\d{2}/.test(e.date) ? e.date : new Date().toISOString(),
+      kind: ['note', 'review', 'decision'].includes(e.kind) ? e.kind : 'note', text: String(e.text || '').trim().slice(0, 6000),
+      ...(e.template ? { template: String(e.template).slice(0, 30) } : {}),
+      ...(['bestätigt', 'geschwächt', 'gebrochen'].includes(e.outcome) ? { outcome: e.outcome } : {}),
+    };
     if (!item.text) throw new Error('Leerer Eintrag');
     this.journal.push(item);
     this.save('journal');
@@ -781,16 +818,17 @@ Antworte ausschließlich mit JSON: {"notes":[{"i":0,"text":"..."}]}`;
     });
   }
 
-  async watchAdd({ symbol, name, reason, decision = 'beobachten' }) {
+  async watchAdd({ symbol, name, reason, decision = 'beobachten', targetPrice }) {
     const sym = String(symbol || '').trim().toUpperCase();
     if (!sym) throw new Error('Symbol fehlt');
     let q = null;
     try { q = await this.svc.yahoo.chart(sym, '1d', '5m'); } catch { /* added without price */ }
-    const item = { id: uid(), symbol: sym, name: name || q?.name || sym, addedAt: new Date().toISOString(), priceAtAdd: q?.price || null, currency: q?.currency || '', reason: String(reason || '').slice(0, 2000), decision, domain: guessDomain(name || q?.name || '') };
+    const item = { id: uid(), symbol: sym, name: name || q?.name || sym, addedAt: new Date().toISOString(), priceAtAdd: q?.price || null, currency: q?.currency || '', quoteType: q?.type || '', reason: String(reason || '').slice(0, 4000), decision, domain: guessDomain(name || q?.name || ''), ...(Number(targetPrice) > 0 ? { targetPrice: Number(targetPrice) } : {}) };
     if (q) this.quotes[sym] = { ...q, points: downsample(q.points, 120).map((p) => [p[0], p[1]]), fetched: Date.now() };
     this.watchlist.push(item);
     this.save('watchlist');
     this.ensureLogos().catch(() => {});
+    this.scheduleEarnings(1000);
     this.changed();
     return item;
   }
@@ -798,7 +836,9 @@ Antworte ausschließlich mit JSON: {"notes":[{"i":0,"text":"..."}]}`;
   watchUpdate(id, patch) {
     const w = this.watchlist.find((x) => x.id === id);
     if (!w) return;
-    if (typeof patch.reason === 'string') w.reason = patch.reason.slice(0, 2000);
+    if (typeof patch.reason === 'string') w.reason = patch.reason.slice(0, 4000);
+    if ('targetPrice' in patch) { const v = Number(patch.targetPrice); if (v > 0) w.targetPrice = v; else delete w.targetPrice; delete w.targetHit; }
+    if ('riskClass' in patch) { const c = Number(patch.riskClass); if (c >= 1 && c <= 5) w.riskClass = c; else delete w.riskClass; }
     if (['beobachten', 'verworfen', 'gekauft'].includes(patch.decision)) w.decision = patch.decision;
     if (typeof patch.domain === 'string') { w.domain = patch.domain.trim().toLowerCase(); this.ensureLogos().catch(() => {}); }
     this.save('watchlist');
@@ -820,7 +860,7 @@ Antworte ausschließlich mit JSON: {"notes":[{"i":0,"text":"..."}]}`;
       this.chartCache.clear();
       this.refreshQuotes().catch(() => {});
     }
-    if (before.benchmark?.symbol !== this.settings.benchmark?.symbol) { this._hist = null; this.chartCache.clear(); this.refreshQuotes().catch(() => {}); }
+    if (before.benchmark?.symbol !== this.settings.benchmark?.symbol) { this._hist = null; this.chartCache.clear(); this.refreshQuotes().catch(() => {}); this.computeRisk({ force: true }).catch(() => {}); }
     this.emit('settings', this.settings, before);
     this.changed();
     return this.settings;
@@ -847,6 +887,7 @@ Antworte ausschließlich mit JSON: {"notes":[{"i":0,"text":"..."}]}`;
       app: 'depotwatch', version: VERSION, exportedAt: new Date().toISOString(),
       transactions: this.txs, instruments, theses: this.theses, journal: this.journal,
       alerts: this.alerts, watchlist: this.watchlist, settings: this.settings,
+      plans: this.plans, earningsManual: this.earningsManual,
     }, null, 1);
   }
 
@@ -862,8 +903,10 @@ Antworte ausschließlich mit JSON: {"notes":[{"i":0,"text":"..."}]}`;
     this.journal = Array.isArray(j.journal) ? j.journal : [];
     this.alerts = Array.isArray(j.alerts) ? j.alerts : [];
     this.watchlist = Array.isArray(j.watchlist) ? j.watchlist : [];
+    this.plans = Array.isArray(j.plans) ? j.plans : [];
+    this.earningsManual = j.earningsManual && typeof j.earningsManual === 'object' ? j.earningsManual : {};
     if (j.settings) this.settings = mergeDeep(DEFAULT_SETTINGS, j.settings);
-    for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'settings']) this.save(n);
+    for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'settings', 'plans', 'earnings-manual']) this.save(n);
     this._hist = null;
     this.recompute();
     this.afterDataChange();
@@ -871,7 +914,7 @@ Antworte ausschließlich mit JSON: {"notes":[{"i":0,"text":"..."}]}`;
   }
 
   resetAll() {
-    for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'cache-quotes', 'cache-daily', 'cache-radar', 'cache-calendar', 'memo', 'import-log']) this.store.remove(n);
+    for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'cache-quotes', 'cache-daily', 'cache-radar', 'cache-calendar', 'memo', 'import-log', 'plans', 'cache-earnings', 'earnings-manual', 'cache-risk']) this.store.remove(n);
     this._hist = null;
     this.load();
   }
@@ -881,5 +924,11 @@ function fmtNum(v) {
   if (!Number.isFinite(v)) return '';
   return Number(v).toLocaleString('de-DE', { maximumFractionDigits: Math.abs(v) < 1 ? 6 : 4 });
 }
+
+Object.assign(Engine.prototype,
+  require('./features/earnings'),
+  require('./features/risk'),
+  require('./features/decisions'),
+  require('./features/reports'));
 
 module.exports = { Engine, isIsin };

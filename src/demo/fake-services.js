@@ -15,26 +15,30 @@ function seeded(str) {
 }
 
 const UNIVERSE = {
-  IE00B4L5Y983: { symbol: 'EUNL.DE', name: 'iShares Core MSCI World UCITS ETF', price: 118.6, cur: 'EUR', ex: 'GER', type: 'ETF', vol: 0.008 },
-  US67066G1040: { symbol: 'NVDA', name: 'NVIDIA Corporation', price: 172.4, cur: 'USD', ex: 'NMS', type: 'EQUITY', vol: 0.026 },
-  DE0007164600: { symbol: 'SAP.DE', name: 'SAP SE', price: 241.3, cur: 'EUR', ex: 'GER', type: 'EQUITY', vol: 0.015 },
-  DE0008404005: { symbol: 'ALV.DE', name: 'Allianz SE', price: 368.9, cur: 'EUR', ex: 'GER', type: 'EQUITY', vol: 0.011 },
-  US02079K3059: { symbol: 'GOOGL', name: 'Alphabet Inc.', price: 291.2, cur: 'USD', ex: 'NMS', type: 'EQUITY', vol: 0.018 },
-  DE000SHL1006: { symbol: 'SHL.DE', name: 'Siemens Healthineers AG', price: 44.1, cur: 'EUR', ex: 'GER', type: 'EQUITY', vol: 0.014 },
-  US0378331005: { symbol: 'AAPL', name: 'Apple Inc.', price: 228.5, cur: 'USD', ex: 'NMS', type: 'EQUITY', vol: 0.016 },
+  IE00B4L5Y983: { symbol: 'EUNL.DE', name: 'iShares Core MSCI World UCITS ETF', price: 118.6, cur: 'EUR', ex: 'GER', type: 'ETF', vol: 0.0153, beta: 1.0 },
+  US67066G1040: { symbol: 'NVDA', name: 'NVIDIA Corporation', price: 172.4, cur: 'USD', ex: 'NMS', type: 'EQUITY', vol: 0.0545, beta: 1.7 },
+  DE0007164600: { symbol: 'SAP.DE', name: 'SAP SE', price: 241.3, cur: 'EUR', ex: 'GER', type: 'EQUITY', vol: 0.0273, beta: 1.05 },
+  DE0008404005: { symbol: 'ALV.DE', name: 'Allianz SE', price: 368.9, cur: 'EUR', ex: 'GER', type: 'EQUITY', vol: 0.0207, beta: 0.85 },
+  US02079K3059: { symbol: 'GOOGL', name: 'Alphabet Inc.', price: 291.2, cur: 'USD', ex: 'NMS', type: 'EQUITY', vol: 0.0327, beta: 1.15 },
+  DE000SHL1006: { symbol: 'SHL.DE', name: 'Siemens Healthineers AG', price: 44.1, cur: 'EUR', ex: 'GER', type: 'EQUITY', vol: 0.0284, beta: 0.75 },
+  US0378331005: { symbol: 'AAPL', name: 'Apple Inc.', price: 228.5, cur: 'USD', ex: 'NMS', type: 'EQUITY', vol: 0.0295, beta: 1.1 },
 };
 const EXTRA = {
-  'BTC-EUR': { name: 'Bitcoin EUR', price: 81500, cur: 'EUR', vol: 0.03 },
-  'EURUSD=X': { name: 'EUR/USD', price: 1.165, cur: 'USD', vol: 0.003 },
-  'EURHKD=X': { name: 'EUR/HKD', price: 9.07, cur: 'HKD', vol: 0.003 },
-  'ASML.AS': { name: 'ASML Holding N.V.', price: 842.0, cur: 'EUR', vol: 0.02 },
-  'MSFT': { name: 'Microsoft Corporation', price: 498.0, cur: 'USD', vol: 0.014 },
+  'BTC-EUR': { name: 'Bitcoin EUR', price: 81500, cur: 'EUR', vol: 0.0499, beta: 1.3 },
+  'EURUSD=X': { name: 'EUR/USD', price: 1.165, cur: 'USD', vol: 0.0076, beta: 0 },
+  'EURHKD=X': { name: 'EUR/HKD', price: 9.07, cur: 'HKD', vol: 0.0076, beta: 0 },
+  'ASML.AS': { name: 'ASML Holding N.V.', price: 842.0, cur: 'EUR', vol: 0.0382, beta: 1.4 },
+  'MSFT': { name: 'Microsoft Corporation', price: 498.0, cur: 'USD', vol: 0.0262, beta: 1.05 },
 };
 const BY_SYMBOL = Object.fromEntries([
   ...Object.values(UNIVERSE).map((u) => [u.symbol, u]),
   ...Object.entries(EXTRA).map(([s, u]) => [s, { symbol: s, ...u }]),
 ]);
-const info = (s) => BY_SYMBOL[s] || { symbol: s, name: s, price: 50, cur: 'EUR', vol: 0.015 };
+const info = (s) => BY_SYMBOL[s] || { symbol: s, name: s, price: 50, cur: 'EUR', vol: 0.027, beta: 1 };
+
+/** One market move per day that all stocks share, so beta and correlation look like real data. */
+const MARKET_VOL = 0.0153;
+const marketShock = (day) => (seeded('market:' + day)() - 0.5) * 2;
 
 /** Daily closes ending at the instrument's reference price today. */
 function dailySeries(symbol, fromDay) {
@@ -54,7 +58,11 @@ function dailySeries(symbol, fromDay) {
   const drift = 0.0004;
   for (let i = days.length - 1; i >= 0; i--) {
     out[i] = [days[i], Math.round(p * 1000) / 1000];
-    const shock = (rnd() - 0.5) * 2 * u.vol;
+    const beta = u.beta ?? 1;
+    const wd = new Date(days[i] + 'T00:00:00Z').getUTCDay();
+    const common = wd === 0 || wd === 6 ? 0 : beta * MARKET_VOL * marketShock(days[i]);
+    const own = Math.sqrt(Math.max(0, u.vol * u.vol - beta * beta * MARKET_VOL * MARKET_VOL));
+    const shock = common + (rnd() - 0.5) * 2 * own;
     p = p / (1 + drift + shock);
   }
   return out;
@@ -72,7 +80,7 @@ function intraday(symbol, range) {
   let p = range === '1d' ? prevClose : (daily[Math.max(0, daily.length - 6)]?.[1] || prevClose);
   for (let i = n; i >= 0; i--) {
     pts.push([end - i * step, Math.round(p * 1000) / 1000]);
-    p = p * (1 + (rnd() - 0.5) * u.vol / 5);
+    p = p * (1 + (rnd() - 0.5) * u.vol / 8);
   }
   pts[pts.length - 1][1] = u.price;
   return { symbol, currency: u.cur, exchange: u.ex || '', name: u.name, type: u.type || '', price: u.price, prevClose, time: end, gmtoffset: 0, points: pts };
@@ -89,7 +97,19 @@ const yahoo = {
   async chart(symbol, range = '1d') { await sleep(2); return intraday(symbol, range); },
   async daily(symbol, fromDay) { await sleep(2); return { currency: info(symbol).cur, series: dailySeries(symbol, fromDay) }; },
   async nextEarnings(symbol) { const r = seeded(symbol + 'e')(); return Date.now() + Math.floor(10 + r * 70) * 864e5; },
+  async earningsInfo(symbol) {
+    const r = seeded(symbol + 'e')();
+    return { calendarEvents: { earnings: { earningsDate: [{ raw: Math.floor(Date.now() / 1000) + Math.floor(10 + r * 70) * 86400 }], earningsAverage: { raw: 1.1 }, revenueAverage: { raw: 5e9 } } } };
+  },
 };
+
+/** Moves a made-up date off the weekend: forward to Monday, or back to Friday. */
+function weekday(ms, back = false) {
+  const wd = new Date(ms).getUTCDay();
+  if (wd === 6) return ms + (back ? -1 : 2) * 864e5;
+  if (wd === 0) return ms + (back ? -2 : 1) * 864e5;
+  return ms;
+}
 
 function macroEvents(fromMs, toMs) {
   const list = [
@@ -109,12 +129,40 @@ function macroEvents(fromMs, toMs) {
   const day0 = new Date(fromMs); day0.setUTCHours(13, 30, 0, 0);
   return list.map(([country, title, importance, d, forecast, previous, unit], i) => ({
     id: 'demo' + i, country, title, importance, forecast, previous, unit,
-    date: new Date(day0.getTime() + d * 864e5 + (country === 'EU' ? -45 * 60e3 : country === 'JP' ? -10 * 3600e3 : 0)).toISOString(),
+    date: new Date(weekday(day0.getTime() + d * 864e5) + (country === 'EU' ? -45 * 60e3 : country === 'JP' ? -10 * 3600e3 : 0)).toISOString(),
   })).filter((e) => Date.parse(e.date) <= toMs);
+}
+
+const { TV_DATES, TV_FIGURES } = require('../core/earnings');
+
+/** Made-up earnings dates and figures; one company reported a few days ago. */
+function fakeEarnings(ticker, figures) {
+  const r = seeded(ticker + ':earn');
+  const recent = /ALV|SHL/.test(ticker);
+  const next = Math.floor(weekday(Date.now() + Math.floor(recent ? 85 : 20 + r() * 60) * 864e5) / 1000);
+  const last = Math.floor(weekday(Date.now() - Math.floor(recent ? 3 : 40 + r() * 40) * 864e5, true) / 1000);
+  const eps = Math.round((0.6 + r() * 4) * 100) / 100;
+  const est = Math.round(eps * (0.9 + r() * 0.16) * 100) / 100;
+  const rev = Math.round((2 + r() * 40) * 1e9);
+  const revEst = Math.round(rev * (0.96 + r() * 0.06));
+  const out = { earnings_release_next_date: next, earnings_release_date: last };
+  if (figures) Object.assign(out, {
+    earnings_per_share_forecast_next_fq: Math.round(eps * 1.04 * 100) / 100, revenue_forecast_next_fq: Math.round(rev * 1.03),
+    earnings_per_share_fq: eps, earnings_per_share_forecast_fq: est, eps_surprise_percent_fq: ((eps - est) / Math.abs(est)) * 100,
+    revenue_fq: rev, revenue_forecast_fq: revEst, revenue_surprise_percent_fq: ((rev - revEst) / revEst) * 100,
+    fundamental_currency_code: /^(NASDAQ|NYSE)/.test(ticker) ? 'USD' : 'EUR',
+  });
+  return out;
 }
 
 const tradingview = {
   async economicCalendar(fromMs, toMs) { await sleep(2); return macroEvents(fromMs, toMs); },
+  async earnings(tickers, { figures = true } = {}) {
+    await sleep(2);
+    const data = {};
+    for (const t of tickers) if (!/^(NYSE|AMEX):/.test(t) && !/EUNL|BTC/.test(t)) data[t] = fakeEarnings(t, figures);
+    return { data, columns: figures ? [...TV_DATES, ...TV_FIGURES] : TV_DATES };
+  },
   async nextEarnings(symbols) {
     const out = {};
     for (const s of symbols) if (!/^(NYSE|AMEX):/.test(s)) out[s] = Date.now() + Math.floor(8 + seeded(s)() * 80) * 864e5;
@@ -151,6 +199,27 @@ const logos = {
   },
 };
 
-const claude = { async complete() { throw new Error('Demo: kein API-Key'); } };
+/** Canned answers so the Claude features can be tried in the demo (no real API call). */
+const claude = {
+  async complete({ prompt }) {
+    await sleep(300);
+    if (/Advocatus Diaboli/.test(prompt)) {
+      return JSON.stringify({
+        gegenargumente: [
+          { titel: 'Kunden bauen eigene Chips', begruendung: 'Die größten Abnehmer entwickeln eigene Beschleuniger. Gelingt das, sinken Stückzahlen und Preissetzungsmacht zugleich.', fruehwarnzeichen: 'Anteil der eigenen Chips in den Investitionsplänen der Cloud-Anbieter steigt.' },
+          { titel: 'Investitionszyklus der Rechenzentren', begruendung: 'Die Nachfrage hängt an den Budgets weniger Großkunden. Eine Pause im Ausbau trifft Umsatz und Marge gleichzeitig.', fruehwarnzeichen: 'Sinkende Investitionsprognosen der großen Cloud-Anbieter.' },
+          { titel: 'Bewertung lässt wenig Spielraum', begruendung: 'Hohe Erwartungen sind eingepreist. Schon eine leichte Enttäuschung kann den Kurs stark drücken, auch wenn die These intakt bleibt.', fruehwarnzeichen: 'Kurs fällt trotz übertroffener Zahlen.' },
+        ],
+        killkriterien: [
+          { kriterium: 'Bruttomarge dauerhaft unter 60 %', messbar: true, vorschlag: 'Bruttomarge zwei Quartale in Folge unter 60 %' },
+          { kriterium: 'Großkunden wechseln zu eigenen Chips', messbar: false, vorschlag: 'Umsatz mit Rechenzentren wächst zwei Quartale in Folge langsamer als die Investitionen der fünf größten Cloud-Anbieter' },
+        ],
+        fehlende_risiken: ['Exportbeschränkungen für weitere Länder', 'Abhängigkeit von einem einzigen Auftragsfertiger'],
+        fragen: ['Was müsste passieren, damit du die Position halbierst?', 'Würdest du heute zum aktuellen Kurs neu kaufen?', 'Welcher Teil deiner These ist bereits im Kurs enthalten?'],
+      });
+    }
+    throw new Error('Demo: kein echter API-Key');
+  },
+};
 
 module.exports = { yahoo, tradingview, news, logos, claude, pool, forexfactory: async () => [] };

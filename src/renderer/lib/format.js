@@ -101,3 +101,17 @@ export function headline(title, source) {
   const m = t.match(/^(.*\S)\s+[-–|]\s+(\S.{0,58})$/);
   return m && m[1].length >= 12 && !/\s[-–|]\s/.test(m[2]) ? m[1] : t;
 }
+
+/** Large amounts like revenue: 39,2 Mrd. $ */
+export function big(v, cur) {
+  if (!isNum(v)) return '–';
+  const a = Math.abs(v);
+  const s = a >= 1e9 ? `${nf(0, 1).format(v / 1e9)} Mrd.` : a >= 1e6 ? `${nf(0, 0).format(v / 1e6)} Mio.` : nf(0, 0).format(v);
+  return `${s} ${SYM[cur] || cur || ''}`.trim();
+}
+
+export function addMonths(day, n) {
+  const d = new Date((day || todayKey()) + 'T12:00:00');
+  d.setMonth(d.getMonth() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}

@@ -19,9 +19,10 @@ export async function attempt(fn, okMsg) {
 }
 
 /** Modal with custom content; resolves with the value passed to close(). */
-export function modal(build) {
+export function modal(build, { wide = false } = {}) {
   const dlg = document.getElementById('dialog');
   clear(dlg);
+  dlg.classList.toggle('wide', wide);
   return new Promise((resolve) => {
     const close = (v) => { dlg.close(); resolve(v); };
     dlg.append(h('div', { class: 'dlg' }, build(close)));
@@ -71,4 +72,26 @@ export async function readFile(file) {
   let text = new TextDecoder('utf-8').decode(buf);
   if (text.includes('\ufffd')) text = new TextDecoder('windows-1252').decode(buf);
   return text;
+}
+
+export const RISK_NAMES = { 1: 'Basis', 2: 'Kern', 3: 'Wachstum', 4: 'Offensiv', 5: 'Spekulativ' };
+
+/** Small badge for a risk class 1–5. */
+export function riskBadge(risk, { short = false, onclick } = {}) {
+  const c = typeof risk === 'number' ? risk : risk?.cls;
+  if (!c) return null;
+  const title = typeof risk === 'object' ? `${risk.manual ? 'Von dir festgelegt. ' : ''}${risk.reason || ''}` : '';
+  return h(onclick ? 'button' : 'span', { class: `rc c${c}`, title, type: onclick ? 'button' : null, onclick }, short ? String(c) : `${c} ${RISK_NAMES[c]}`, typeof risk === 'object' && risk.manual ? ' ✎' : '');
+}
+
+export const STATUS_ICON = { ok: '✓', info: 'i', warn: '!', stop: '✕' };
+
+/** Progress bar 0–100. */
+export function progress(pctValue, kind = '') {
+  return h('div', { class: 'bar progress ' + kind }, h('i', { style: { width: Math.max(0, Math.min(100, pctValue)).toFixed(1) + '%' } }));
+}
+
+/** Copies text to the clipboard; resolves true on success. */
+export async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
 }

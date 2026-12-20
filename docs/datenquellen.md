@@ -6,11 +6,13 @@ Depotwatch nutzt frei erreichbare Schnittstellen. Sie sind **nicht offiziell dok
 |---|---|---|
 | Kurse, Charts, Wechselkurse | Yahoo Finance (`query1.finance.yahoo.com/v8/finance/chart`) | alle 2 Minuten (einstellbar) |
 | ISIN → Kurssymbol | Yahoo Finance Suche | einmal pro Wertpapier |
-| Termine der Quartalszahlen | TradingView Screener, ersatzweise Yahoo | einmal am Tag |
+| Quartalszahlen: Termine, Erwartungen, Überraschung | TradingView Screener (Spalten werden einzeln geprüft), ersatzweise Yahoo `quoteSummary` | alle 12 Stunden, nach jedem Import |
+| Kursreaktion auf Quartalszahlen | Tagesschlusskurse von Yahoo Finance | beim Review |
 | Makrokalender | TradingView Economic Calendar, ersatzweise Forex Factory (nur laufende Woche) | einmal am Tag |
 | Schlagzeilen | Google News RSS | einmal am Tag oder auf Knopfdruck |
 | Logos | Google Favicon-Dienst | einmal pro Wertpapier |
-| Einordnung (optional) | Anthropic API mit deinem Key | beim Radar und Kalender |
+| Einordnung (optional) | Anthropic API mit deinem Key | beim Radar, beim Kalender und auf Knopfdruck beim Advocatus Diaboli |
+| Risikoklassen, Stresstest | Tagesschlusskurse des letzten Jahres von Yahoo Finance | einmal am Tag und nach Änderungen |
 
 ## Kurssymbole
 
@@ -23,4 +25,8 @@ Stimmt eine Zuordnung nicht, kannst du sie unter *Daten & Import → Wertpapiere
 
 ## Was übertragen wird
 
-Kurssymbole und Namen deiner Wertpapiere gehen an die jeweilige Quelle. Stückzahlen, Beträge und deine Buchungen verlassen den Computer nie. An Claude gehen nur Schlagzeilen, Namen der Wertpapiere und Termine.
+Kurssymbole und Namen deiner Wertpapiere gehen an die jeweilige Quelle. Stückzahlen, Beträge und deine Buchungen verlassen den Computer nie. An Claude gehen Schlagzeilen, Namen der Wertpapiere und Termine, beim Advocatus Diaboli zusätzlich deine These und deine Kill-Kriterien.
+
+## Diagnose
+
+*Einstellungen → Diagnose* zeigt für jede Quelle, wann sie zuletzt funktioniert hat und was zurückkam, zum Beispiel „6 von 6 Terminen, 9 Kennzahl-Spalten“. *Verbindungen testen* fragt alle Quellen einmal ab. Mit *Diagnose kopieren* lässt sich das Ergebnis in ein GitHub-Issue einfügen; es enthält keine Beträge.

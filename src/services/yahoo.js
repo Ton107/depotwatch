@@ -98,4 +98,13 @@ async function nextEarnings(symbol) {
   return raw ? raw * 1000 : null;
 }
 
-module.exports = { chart, daily, search, nextEarnings, parseChart };
+/** quoteSummary with the earnings calendar and the last quarters (estimates vs. actual). */
+async function earningsInfo(symbol) {
+  const c = await getCrumb();
+  const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=calendarEvents,earnings&crumb=${encodeURIComponent(c)}`;
+  const r = await request(url, { cookies: true, timeout: 10000 });
+  if (!r.ok) throw new HttpError(`Yahoo-Quartalsdaten: HTTP ${r.status}`, r.status);
+  return JSON.parse(r.data)?.quoteSummary?.result?.[0] || null;
+}
+
+module.exports = { chart, daily, search, nextEarnings, earningsInfo, parseChart };

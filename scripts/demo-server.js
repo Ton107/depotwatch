@@ -12,6 +12,9 @@ const path = require('node:path');
 const { Store } = require('../src/main/store');
 const { Engine } = require('../src/main/engine');
 const fake = require('../src/demo/fake-services');
+const { makeTranches } = require('../src/core/tranches');
+const { QUESTIONS, PROFILES } = require('../src/core/targets');
+const { CLASSES } = require('../src/core/risk');
 
 const PORT = Number(process.env.PORT) || 5173;
 const ROOT = path.join(__dirname, '..', 'src', 'renderer');
@@ -60,7 +63,30 @@ const API = {
   resetAll: () => { engine.resetAll(); return true; },
   openExternal: () => true,
   showDataFolder: () => true,
-  appInfo: () => ({ version: require('../package.json').version, electron: 'Demo', platform: 'demo', dataDir: dir, keychain: false }),
+  appInfo: () => ({ version: require('../package.json').version, electron: 'Demo', platform: 'demo', dataDir: dir, keychain: false, downloads: '~/Downloads' }),
+  meta: () => ({ questions: QUESTIONS, profiles: PROFILES, classes: CLASSES }),
+  refreshEarnings: () => engine.refreshEarnings({ force: true }),
+  setEarningsDate: (sym, day) => engine.setEarningsDate(String(sym || ''), day || null),
+  earningsReaction: (k) => engine.earningsReaction(k),
+  setRiskClass: (k, c) => engine.setRiskClass(k, c),
+  computeRisk: () => engine.computeRisk({ force: true }),
+  profileFor: (a) => engine.profileFor(a || {}),
+  distributeSavings: (a) => engine.distributeSavings(Number(a) || 0),
+  rebalancePlan: () => engine.rebalancePlan(),
+  riskReport: () => engine.riskReport(),
+  behaviorReport: () => engine.behaviorReport(),
+  decisionCheck: (p) => engine.decisionCheck(p || {}),
+  saveDecision: (p) => engine.saveDecision(p || {}),
+  previewTranches: (p) => makeTranches(p || {}),
+  savePlan: (p) => engine.savePlan(p || {}),
+  deletePlan: (id) => engine.deletePlan(id),
+  weeklyReview: () => engine.weeklyReview(),
+  reportData: (y) => engine.reportData(y),
+  exportReport: unsupported,
+  reportReady: () => true,
+  // the demo has no key: answer with the canned example of the fake services
+  devilsAdvocate: async (k) => { const orig = engine.secrets; engine.secrets = { getApiKey: () => 'demo' }; try { return await engine.devilsAdvocate(k); } finally { engine.secrets = orig; } },
+  testConnections: () => engine.testConnections(),
 };
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml' };
@@ -91,6 +117,7 @@ const server = http.createServer(async (req, res) => {
     });
     return;
   }
+  if (url.pathname === '/favicon.ico') { res.writeHead(302, { Location: '/icon.png' }); res.end(); return; }
   const rel = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
   const file = path.normalize(path.join(ROOT, rel));
   if (!file.startsWith(ROOT + path.sep) || !fs.existsSync(file)) { res.writeHead(404); res.end('not found'); return; }
@@ -106,10 +133,16 @@ const server = http.createServer(async (req, res) => {
     await engine.ensureLogos();
     await engine.runCalendar();
     await engine.runRadar();
-    engine.saveThesis('US67066G1040', { thesis: 'Rechenzentren brauchen auf Jahre mehr Rechenleistung. Die Software-Plattform bindet Entwickler an die Hardware.', kill: ['Bruttomarge dauerhaft unter 60 %', 'Großkunden wechseln zu eigenen Chips', 'Exportverbot für den Großteil des China-Geschäfts'], horizon: '2–5 Jahre', reviewDate: '2026-12-01', conviction: 4 });
+    engine.setSettings({ setupDone: true, profile: { answers: { goal: 0, horizon: 3, drop: 2, loss: 1, experience: 1, reserve: 2 }, id: 'wachstum', name: 'Wachstumsorientiert', score: 13 }, targets: { byClass: { 1: 40, 2: 25, 3: 20, 4: 10, 5: 5 }, tolerance: 5, savingsRate: 500 } });
+    engine.saveThesis('US67066G1040', { type: 'wachstum', thesis: 'Rechenzentren brauchen auf Jahre mehr Rechenleistung. Die Software-Plattform bindet Entwickler an die Hardware.', kill: ['Bruttomarge dauerhaft unter 60 %', 'Großkunden wechseln zu eigenen Chips', 'Exportverbot für den Großteil des China-Geschäfts'], kpis: ['Umsatz Rechenzentren', 'Bruttomarge', 'Auftragsbestand'], horizon: '2–5 Jahre', reviewDate: '2026-12-01', conviction: 4 });
     engine.addJournal({ key: 'US67066G1040', kind: 'decision', text: 'Zweite Tranche gekauft. Rücksetzer nach Zahlen, These unverändert.', date: '2025-06-20T10:00:00Z' });
     engine.saveAlert({ key: 'US67066G1040', kind: 'below', value: 140, note: 'Tranche 3' });
     await engine.watchAdd({ symbol: 'ASML.AS', name: 'ASML Holding', reason: 'Monopol bei EUV-Lithografie. Bewertung gerade zu hoch, warte auf Rücksetzer.', decision: 'verworfen' });
+    await engine.watchAdd({ symbol: 'MSFT', name: 'Microsoft', reason: 'Cloud und Software mit hoher Kapitalrendite. Einstieg in Tranchen.', decision: 'beobachten', targetPrice: 470 });
+    await engine.savePlan({ symbol: 'MSFT', name: 'Microsoft', budget: 1500, count: 3, mode: 'price', stepPct: 6 });
+    await engine.refreshEarnings({ force: true });
+    await engine.portfolioHistory().catch(() => null);
+    await engine.computeRisk({ force: true });
     await engine.chart({ key: 'portfolio', range: '1Y' });
   }
   server.listen(PORT, () => console.log(`Depotwatch-Demo: http://localhost:${PORT}  (erfundene Kurse, Daten in ${dir})`));

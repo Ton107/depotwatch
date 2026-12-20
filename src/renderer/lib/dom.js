@@ -32,6 +32,12 @@ export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 export function clear(el) { while (el.firstChild) el.firstChild.remove(); return el; }
 
+/** Appends children like h() does: arrays are flattened, null/false are skipped. */
+export function add(el, ...kids) { append(el, kids); return el; }
+
+/** Replaces all children (see add). */
+export function fill(el, ...kids) { return add(clear(el), ...kids); }
+
 /** Only http(s) links leave the app; everything else becomes plain text. */
 export function safeUrl(u) {
   return typeof u === 'string' && /^https?:\/\//i.test(u) ? u : null;
@@ -54,6 +60,14 @@ const ICONS = {
   data: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
   settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
   refresh: 'M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5',
+  allocation: 'M12 3a9 9 0 1 0 9 9h-9zM15 2.6A9 9 0 0 1 21.4 9H15z',
+  week: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M8.5 15.5l2.5 2.5 4.5-5',
+  report: 'M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h7',
+  search: 'M11 11m-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0M20 20l-4-4',
+  check: 'M4 12.5l5 5L20 6.5',
+  plan: 'M4 20h16M6 17v-3M10 17v-6M14 17V8M18 17V5',
+  devil: 'M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM6 6L4 2.5M18 6l2-3.5M9 12h.01M15 12h.01M9.5 16c1.5 1 3.5 1 5 0',
+  setup: 'M4 20l10-10M14 10l2-2M17 3v3M20 6h-3M19 11v2M20 12h-2M10 3v2M11 4H9',
   back: 'M15 18l-6-6 6-6',
 };
 export function icon(name) {

@@ -19,4 +19,10 @@ body:
     id: version
     attributes:
       label: Version und Betriebssystem
-      placeholder: z. B. 1.0.0, macOS 26
+      placeholder: z. B. 1.1.0, macOS 26
+  - type: textarea
+    id: diagnose
+    attributes:
+      label: Diagnose (optional)
+      description: "In der App unter Einstellungen → Diagnose auf „Verbindungen testen“ und dann „Diagnose kopieren“ klicken. Hilft vor allem, wenn Kurse, Termine oder Quartalszahlen fehlen. Enthält keine Depotdaten."
+      render: text

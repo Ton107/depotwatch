@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.1.0 – 2026-12-20
+
+### Neu
+
+- **Einrichtung beim ersten Start:** Anlageprofil mit sechs Fragen, Zielaufteilung, eigene Regeln, Import, Risikoklassen prüfen, Menüleiste und Claude. Jederzeit erneut startbar.
+- **Risikoklassen 1 bis 5:** Depotwatch stuft jede Position aus Schwankung und größtem Rückgang des letzten Jahres und der Art des Wertpapiers ein, mit Begründung. Die Einstufung lässt sich ändern.
+- **Zielaufteilung:** Ziel pro Risikoklasse und optional pro Position, Toleranz, Abweichungen, Sparraten-Verteiler ohne Verkäufe und Rebalancing zur Information.
+- **Entscheidungs-Check** vor Kauf und Verkauf, mit deinen eigenen Regeln (Klumpenrisiko, Zielaufteilung, fallendes Messer, Rally-Bremse, Abstand zu Quartalszahlen, Radar, Steuer nach FIFO, Krypto-Haltefrist) und Journal-Eintrag.
+- **Tranchenpläne** nach Kursmarken oder Terminen, für Positionen und Watchlist-Ideen, mit Fortschritt und Mitteilung.
+- **Vorlagen** für Investment-Thesen (8 Anlagetypen mit Leitfragen, Kill-Kriterien und Kennzahlen), für das Journal und die Watchlist. Überprüfung der These mit Status je Kill-Kriterium.
+- **Quartalszahlen-Ablauf:** Erwartungen, Überraschung in Prozent, Kursreaktion und Erinnerung an ein Review nach den Zahlen. Termine lassen sich von Hand eintragen.
+- **Advocatus Diaboli** (mit Claude): die stärksten Gegenargumente zu deiner These, schärfere Kill-Kriterien, fehlende Risiken.
+- **Ruhemodus** für die Menüleiste: 7 Tage, 30 Tage, seit Jahresbeginn oder seit Kauf statt heute. **Wochenrückblick** mit Mitteilung am Sonntagabend.
+- **Analyse:** Risiko und Stresstest mit fünf Szenarien, Verhaltens-Spiegel (Dispositionseffekt, Verkäufe im Rückblick, Gebühren).
+- **Freibetrag-Optimierer** zum Jahresende, Krypto-Stücke außerhalb der Haltefrist, Verluste.
+- **Jahresbericht** als PDF.
+- **Schnellsuche** mit ⌘K bzw. Strg K, Tastenkürzel ⌘1 bis ⌘9.
+- **Automatischer Import** neuer Trade-Republic-Exporte aus dem Downloads-Ordner (abschaltbar, standardmäßig aus).
+- **Diagnose** der Datenquellen mit Verbindungstest.
+- Watchlist mit Kaufmarke und Mitteilung, wenn sie erreicht ist.
+
+### Behoben
+
+- Quartalszahlen erschienen nicht im Kalender, wenn es viele Makrotermine gab. Sie werden jetzt getrennt geladen und immer angezeigt, auch für die Watchlist.
+- Nach einem Import werden die Quartalszahlen sofort aktualisiert.
+- Die Grenze für Klumpenrisiko gilt nur noch für Einzelwerte, nicht für breite ETFs.
+
+### Enthält auch 1.0.1
+
+- macOS: Die App ist ad-hoc signiert und lässt sich auf Macs mit Apple-Chip öffnen.
+
 ## 1.0.1 – 2026-12-20
 
 - macOS: Die App ist jetzt ad-hoc signiert. Auf Macs mit Apple-Chip ließ sich 1.0.0 sonst nicht öffnen („beschädigt“), jetzt reicht einmal „Dennoch öffnen“ in den Datenschutz-Einstellungen.

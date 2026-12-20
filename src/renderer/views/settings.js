@@ -1,8 +1,11 @@
 import { h } from '../lib/dom.js';
-import { card, attempt, toast, seg } from '../lib/ui.js';
+import { card, attempt, toast, seg, copyText, spinner } from '../lib/ui.js';
+import { ago } from '../lib/format.js';
 
 let keyInput = '';
 let info = null;
+const diag = { busy: false, results: null };
+const HEALTH = { quotes: 'Kurse', search: 'Symbolsuche', macro: 'Makro-Kalender', earningsTv: 'Quartalszahlen (TradingView)', earningsYahoo: 'Quartalszahlen (Yahoo)', news: 'Schlagzeilen', claude: 'Claude', autoImport: 'Auto-Import' };
 
 export function render(root, s, ctx) {
   const st = s.settings;
@@ -18,6 +21,9 @@ export function render(root, s, ctx) {
     card('Menüleiste & Start', null, h('div', { class: 'form' },
       h('div', { class: 'field' }, h('span', { class: 'small mute' }, 'Anzeige oben in der Menüleiste'),
         seg([['both', '% und €'], ['pct', 'Nur %'], ['abs', 'Nur €'], ['icon', 'Nur Symbol'], ['off', 'Aus']], st.tray.mode, (m) => save({ tray: { mode: m } }), 'Anzeige')),
+      h('div', { class: 'field' }, h('span', { class: 'small mute' }, 'Zeitraum in der Leiste (Ruhemodus)'),
+        seg([['day', 'Heute'], ['week', '7 Tage'], ['month', '30 Tage'], ['ytd', 'Seit 1.1.'], ['since', 'Seit Kauf']], st.tray.period || 'day', (m) => save({ tray: { period: m } }), 'Zeitraum'),
+        h('span', { class: 'small mute' }, 'Längere Zeiträume schwanken weniger und lenken weniger ab.')),
       ctx.api.platform === 'darwin' ? check('Kein Symbol im Dock (nur Menüleiste)', st.tray.hideDock, (v) => ({ tray: { hideDock: v } })) : null,
       check('Beim Anmelden starten', st.openAtLogin, (v) => ({ openAtLogin: v })),
       check('Beim Anmelden im Hintergrund starten', st.startHidden, (v) => ({ startHidden: v }), 'Nur die Menüleiste, ohne Fenster'),
@@ -31,13 +37,16 @@ export function render(root, s, ctx) {
       h('div', { class: 'form-row' },
         h('label', { class: 'field' }, 'Vergleichsindex (Yahoo-Symbol)', h('input', { type: 'text', value: st.benchmark.symbol, onchange: (e) => save({ benchmark: { symbol: e.target.value.trim().toUpperCase() } }) })),
         h('label', { class: 'field' }, 'Name des Index', h('input', { type: 'text', value: st.benchmark.name, onchange: (e) => save({ benchmark: { name: e.target.value.trim() } }) }))),
-      h('div', { class: 'form-row' }, numberField('Warnung ab Positionsgewicht (%)', st.concentrationLimit, (v) => save({ concentrationLimit: Math.max(0, Math.min(100, v || 0)) }), { min: 0, max: 100 }))))));
+      h('div', { class: 'form-row' }, numberField('Grenze pro Einzelwert (%, nicht für ETFs)', st.concentrationLimit, (v) => save({ concentrationLimit: Math.max(0, Math.min(100, v || 0)) }), { min: 0, max: 100 }))))));
 
   root.append(h('div', { class: 'grid2' },
     card('Mitteilungen', null, h('div', { class: 'form' },
       check('Kursalarme', st.notifications.alerts, (v) => ({ notifications: { alerts: v } })),
       check('Radar meldet „Neu bewerten“', st.notifications.radar, (v) => ({ notifications: { radar: v } })),
       check('Morgens wichtige Termine des Tages', st.notifications.calendarDay, (v) => ({ notifications: { calendarDay: v } })),
+      check('Tranche eines Tranchenplans erreicht', st.notifications.plans !== false, (v) => ({ notifications: { plans: v } })),
+      check('Review nach Quartalszahlen', st.notifications.earningsReview !== false, (v) => ({ notifications: { earningsReview: v } })),
+      check('Wochenrückblick am Sonntagabend', st.notifications.weekly !== false, (v) => ({ notifications: { weekly: v } })),
       h('div', { class: 'form-row' }, numberField('Melden, wenn sich eine Position an einem Tag um mindestens … % bewegt (0 = aus)', st.notifications.dayMovePct, (v) => save({ notifications: { dayMovePct: Math.max(0, v || 0) } }), { min: 0, step: 0.5 })))),
     card('Radar & Kalender', null, h('div', { class: 'form' },
       check('Radar einmal täglich automatisch', st.radar.auto, (v) => ({ radar: { auto: v } })),
@@ -50,10 +59,43 @@ export function render(root, s, ctx) {
       h('label', { class: 'field' }, 'Dein Fokus für die Einordnung der Termine (nur mit Claude)',
         h('textarea', { value: st.calendar.focus, onchange: (e) => save({ calendar: { focus: e.target.value.slice(0, 600) } }) }))))));
 
+  // profile, rules, import
+  const r = st.rules || {};
+  const ruleField = (label, k, attrs = {}) => numberField(label, r[k], (v) => save({ rules: { [k]: Math.max(0, v || 0) } }), { min: 0, step: 'any', ...attrs });
+  const ai = s.health?.autoImport;
+  root.append(h('div', { class: 'grid2' },
+    card('Profil & Regeln', h('button', { class: 'btn small', type: 'button', onclick: () => ctx.go('setup') }, 'Einrichtung erneut starten'), h('div', { class: 'form' },
+      h('p', { class: 'small' }, st.profile?.name ? `Anlageprofil: ${st.profile.name}. ` : 'Noch kein Anlageprofil. ', h('button', { class: 'link small', type: 'button', onclick: () => ctx.go('allocation') }, 'Zielaufteilung bearbeiten')),
+      h('div', { class: 'form-row' }, ruleField('Fallendes Messer ab (%)', 'knifeDropPct'), ruleField('in Handelstagen', 'knifeDays', { min: 1 })),
+      h('div', { class: 'form-row' }, ruleField('Rally-Bremse ab (%)', 'momentumPct'), ruleField('Abstand zu Quartalszahlen (Tage)', 'earningsBlackoutDays')),
+      h('div', { class: 'form-row' }, ruleField(`Kleinste Order (${s.base})`, 'minOrder'), ruleField(`Gebühr pro Order (${s.base})`, 'fee')),
+      h('p', { class: 'mute small' }, 'Der Entscheidungs-Check prüft Käufe und Verkäufe gegen diese Regeln. 0 schaltet eine Regel ab. Die Grenze pro Einzelwert steht unter „Depot“.'))),
+    card('Import', null, h('div', { class: 'form' },
+      check('Neue Trade-Republic-Exporte aus dem Downloads-Ordner automatisch importieren', st.autoImport?.downloads, (v) => ({ autoImport: { downloads: v } }), 'Depotwatch liest dort nur CSV-Dateien im Format des Trade-Republic-Exports. Doppelte Buchungen werden übersprungen.'),
+      st.autoImport?.downloads && ai ? h('div', { class: 'notice ' + (ai.ok ? 'info' : 'bad') }, ai.msg) : null))));
+
+  // diagnostics
+  const health = Object.entries(s.health || {}).filter(([k]) => HEALTH[k]);
+  root.append(card('Diagnose', h('span', { class: 'actions' },
+    h('button', { class: 'btn small', type: 'button', disabled: diag.busy, onclick: async () => { diag.busy = true; ctx.rerender(); diag.results = await attempt(() => ctx.api.testConnections()); diag.busy = false; ctx.rerender(); } }, diag.busy ? [spinner(), ' teste …'] : 'Verbindungen testen'),
+    h('button', { class: 'btn small', type: 'button', onclick: async () => {
+      const lines = [`Depotwatch ${info?.version || s.version} · ${info?.platform || ''} · Electron ${info?.electron || ''}`,
+        ...(diag.results || []).map((x) => `${x.ok ? 'OK ' : x.skipped ? '–  ' : 'FEHLER'} ${x.label}: ${x.msg} (${x.ms} ms)`),
+        ...health.map(([k, v]) => `${v.ok ? 'ok' : 'fehler'} ${HEALTH[k]}: ${v.msg}`),
+        `Kalender: ${s.calendar.diag || '–'}`, `Quartalszahlen: ${s.earnings?.diag || '–'}`];
+      toast(await copyText(lines.join('\n')) ? 'Diagnose kopiert. Sie enthält keine Depotdaten.' : 'Kopieren nicht möglich', 'info');
+    } }, 'Diagnose kopieren')),
+    h('p', { class: 'small mute' }, 'Zeigt, welche Datenquelle zuletzt funktioniert hat. Hilfreich, wenn Kurse, Termine oder Quartalszahlen fehlen.'),
+    diag.results ? h('div', { class: 'tablewrap' }, h('table', null, h('tbody', null, diag.results.map((x) => h('tr', null,
+      h('td', null, h('span', { class: 'tag ' + (x.ok ? 'good' : x.skipped ? '' : 'bad') }, x.ok ? 'OK' : x.skipped ? '–' : 'Fehler')),
+      h('td', null, h('b', null, x.label)), h('td', { class: 'small' }, x.msg), h('td', { class: 'r small mute' }, `${x.ms} ms`)))))) : null,
+    health.length ? h('div', { class: 'tablewrap' }, h('table', null, h('tbody', null, health.map(([k, v]) => h('tr', null,
+      h('td', null, h('i', { class: 'dot ' + (v.ok ? 'ok' : 'betroffen'), title: v.ok ? 'funktioniert' : 'Fehler' })), h('td', null, HEALTH[k]), h('td', { class: 'small' }, v.msg), h('td', { class: 'r small mute' }, v.at ? ago(v.at) : '')))))) : h('p', { class: 'mute small' }, 'Noch keine Abfragen seit dem Start.')));
+
   // Claude
   root.append(card('Claude (optional)', s.hasApiKey ? h('span', { class: 'tag good' }, 'API-Key hinterlegt') : h('span', { class: 'tag' }, 'nicht eingerichtet'),
     h('div', { class: 'form' },
-      h('p', { class: 'small' }, 'Mit deinem eigenen Anthropic-API-Key ordnet Claude die Schlagzeilen im Radar genauer ein und schreibt Notizen zu Kalenderterminen. Gesendet werden nur Schlagzeilen, Namen der Wertpapiere und Termine, keine Stückzahlen oder Beträge. Der Key wird verschlüsselt im Schlüsselbund deines Systems gespeichert. Die Nutzung kostet je nach Modell ein paar Cent pro Tag.'),
+      h('p', { class: 'small' }, 'Mit deinem eigenen Anthropic-API-Key ordnet Claude die Schlagzeilen im Radar genauer ein, schreibt Notizen zu Kalenderterminen und spielt bei deinen Thesen den Advocatus Diaboli. Gesendet werden Schlagzeilen, Namen der Wertpapiere, Termine und (nur beim Advocatus Diaboli) deine These, aber nie Stückzahlen oder Beträge. Der Key wird verschlüsselt im Schlüsselbund deines Systems gespeichert. Die Nutzung kostet je nach Modell ein paar Cent pro Tag.'),
       s.hasApiKey
         ? h('div', { class: 'actions' },
           h('button', { class: 'btn', type: 'button', onclick: async () => { const ok = await attempt(() => ctx.api.testApiKey()); if (ok) toast('Der Key funktioniert.'); } }, 'Verbindung testen'),
