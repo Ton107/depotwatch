@@ -383,3 +383,20 @@ test('keyevents: trade markers and macro ranking', () => {
   ]);
   assert.deepEqual(ranked.map((e) => e.title), ['Kerninflation', 'Ifo-Geschäftsklima']);
 });
+
+// ---------------------------------------------------------------- logos
+const DOM = require('../src/core/domains');
+
+test('domains: website for the logo from ISIN, name, fund issuer and Yahoo website', () => {
+  assert.equal(DOM.guessDomain('Apple Inc.', 'US0378331005', 'STOCK'), 'apple.com');
+  assert.equal(DOM.guessDomain('Vanguard FTSE All-World U.ETF', 'IE00BK5BQT80', 'FUND'), 'vanguard.com');
+  assert.equal(DOM.guessDomain('Xtrackers Artificial Intelligence & Big Data', 'IE00BGV5VN51', 'FUND'), 'dws.com');
+  assert.equal(DOM.guessDomain('Intel Corp.'), 'intel.com');
+  assert.equal(DOM.guessDomain('Artificial Intelligence Fund'), '', '"intel" must not match "intelligence"');
+  assert.equal(DOM.guessDomain('Ethereum', 'ETH', 'CRYPTO'), 'ethereum.org');
+  assert.equal(DOM.guessDomain('Unbekannte Firma AG', 'DE000XXXXXX0', 'STOCK'), '');
+  assert.equal(DOM.fromWebsite('https://investor.apple.com/overview'), 'apple.com');
+  assert.equal(DOM.fromWebsite('http://www.bp.co.uk'), 'bp.co.uk');
+  assert.equal(DOM.fromWebsite('not a url'), '');
+  assert.equal(DOM.issuerDomain('iShares'), 'ishares.com');
+});

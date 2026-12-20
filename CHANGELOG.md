@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0 – 2026-12-21
+
+### Neu
+
+- **Logos automatisch:** Depotwatch findet die Website jedes Wertpapiers selbst, zuerst aus einer eingebauten Liste (ISIN, Name, ETF-Anbieter, Kryptowährungen), sonst aus dem Unternehmensprofil bei Yahoo. Eine selbst eingetragene Website bleibt erhalten; ein leeres Feld gibt die Suche zurück an Depotwatch.
+- **Vergleich im Chart als ausklappbare Liste** mit Suche und Gruppen (Index, im Depot, verkauft). Die gewählten Linien stehen als kleine Chips neben dem Knopf und lassen sich einzeln entfernen.
+- **Übersichtlicheres Design:** Seitenleiste in Gruppen, ruhigere Karten, Positionsseite mit Reitern (Überblick mit dem Chart zuerst, These & Journal, Buchungen), Ereignisliste im Chart eingeklappt, Rechenhinweise hinter einem Info-Knopf.
+
 ## 1.2.0 – 2026-12-21
 
 ### Neu

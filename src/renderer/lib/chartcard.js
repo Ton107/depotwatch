@@ -58,12 +58,16 @@ export function chartCard(o) {
   const toggles = h('div', { class: 'chart-toggles' });
   const compareRow = h('div', { class: 'compare-row' });
   const eventList = h('div', { class: 'ev-list' });
-  const note = h('p', { class: 'mute small', style: { margin: '8px 0 0' } });
+  const note = h('p', { class: 'mute small chart-note', hidden: true });
+  const noteBtn = h('button', { type: 'button', class: 'info-btn', title: 'Wie wird gerechnet?', 'aria-label': 'Wie wird gerechnet?', 'aria-expanded': 'false',
+    onclick: () => { showNote = !showNote; note.hidden = !showNote; noteBtn.setAttribute('aria-expanded', String(showNote)); noteBtn.classList.toggle('on', showNote); } }, 'i');
   const segWrap = h('div');
   const modeWrap = h('div');
   let seq = 0;              // ignores answers of an older refresh
   let current = null;       // { d, events, overlays }
   let openEvent = -1;
+  let showAllEvents = false;
+  let showNote = false;
 
   const isHistory = () => !['1D', '1W'].includes(p.range);
 
@@ -88,16 +92,52 @@ export function chartCard(o) {
     return out;
   }
 
+  let menuOpen = false;
+  let menuFilter = '';
+
+  /** "Vergleichen" button with a fold-out list; picked lines show as small removable chips. */
   function compareChips(d) {
     if (!isDepot || !isHistory() || !d) { compareRow.replaceChildren(); return; }
     const list = d.compare || [];
     const colors = colorsFor(list);
-    const chip = (label, on, color, onclick, title, dashed) => h('button', { type: 'button', class: 'cmp-chip' + (on ? ' on' : ''), 'aria-pressed': String(on), title: title || '', onclick },
-      h('i', { class: dashed ? 'dash' : '', style: { background: on ? color : 'transparent', borderColor: color } }), label);
+    const benchOn = p.bench && p.mode === 'return';
+    const count = p.compare.length + (benchOn && d.benchName ? 1 : 0);
+    const dot = (color, on, dashed) => h('i', { class: 'cmp-dot' + (dashed ? ' dash' : ''), style: { background: on ? color : 'transparent', borderColor: color } });
+    const close = () => { menuOpen = false; compareChips(d); };
+
+    const item = (label, sub, on, color, onclick, dashed) => h('button', { type: 'button', class: 'cmp-item' + (on ? ' on' : ''), role: 'menuitemcheckbox', 'aria-checked': String(on), onclick },
+      h('span', { class: 'cmp-check' }, on ? '✓' : ''), dot(color, on, dashed), h('span', { class: 'cmp-name' }, label), sub ? h('span', { class: 'mute small' }, sub) : null);
+    const q = menuFilter.trim().toLowerCase();
+    const match = (x) => !q || x.name.toLowerCase().includes(q);
+    const open = list.filter((x) => x.open && match(x));
+    const sold = list.filter((x) => !x.open && match(x));
+    const short = (day) => (day ? dayLabel(day, { month: 'short', year: '2-digit' }) : '');
+    const search = h('input', { type: 'search', placeholder: 'Wert suchen …', value: menuFilter, 'aria-label': 'Wert suchen',
+      oninput: (e) => { menuFilter = e.target.value; const pos = e.target.selectionStart; compareChips(d); const n = compareRow.querySelector('.cmp-menu input'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } } });
+    const menu = menuOpen ? h('div', { class: 'cmp-menu', role: 'menu', onkeydown: (e) => { if (e.key === 'Escape') close(); } },
+      list.length > 8 ? search : null,
+      d.benchName && (!q || d.benchName.toLowerCase().includes(q)) ? [h('div', { class: 'cmp-group' }, 'Index'), item(d.benchName, 'Vergleichsindex', benchOn, 'var(--accent)', () => { p.bench = !benchOn; if (p.bench) p.mode = 'return'; controls(); draw(); }, true)] : null,
+      open.length ? [h('div', { class: 'cmp-group' }, 'Im Depot'), ...open.map((x) => item(x.name, x.first ? `seit ${short(x.first)}` : '', p.compare.includes(x.key), colors[x.key] || 'var(--mute)', () => togglePos(x.key)))] : null,
+      sold.length ? [h('div', { class: 'cmp-group' }, 'Verkauft'), ...sold.map((x) => item(x.name, x.last ? `bis ${short(x.last)}` : '', p.compare.includes(x.key), colors[x.key] || 'var(--mute)', () => togglePos(x.key)))] : null,
+      !open.length && !sold.length && q ? h('p', { class: 'mute small', style: { padding: '6px 10px' } }, 'Kein Treffer.') : null,
+      h('div', { class: 'cmp-foot' },
+        p.compare.length ? h('button', { type: 'button', class: 'link small', onclick: () => { p.compare = []; controls(); draw(); } }, 'Auswahl leeren') : h('span', { class: 'mute small' }, `bis zu ${MAX_COMPARE} Werte`),
+        h('button', { type: 'button', class: 'btn small', onclick: close }, 'Fertig'))) : null;
+
+    const chips = [
+      ...(benchOn && d.benchName ? [h('span', { class: 'cmp-chip on' }, dot('var(--accent)', true, true), d.benchName, h('button', { type: 'button', class: 'cmp-x', 'aria-label': d.benchName + ' ausblenden', onclick: () => { p.bench = false; draw(); } }, '×'))] : []),
+      ...p.compare.map((k) => { const x = list.find((y) => y.key === k); return x ? h('span', { class: 'cmp-chip on' }, dot(colors[k], true), x.name, h('button', { type: 'button', class: 'cmp-x', 'aria-label': x.name + ' entfernen', onclick: () => togglePos(k) }, '×')) : null; }),
+    ];
     fill(compareRow,
-      h('span', { class: 'mute small' }, 'Vergleichen:'),
-      d.benchName ? chip(d.benchName, p.bench && p.mode === 'return', 'var(--accent)', () => { p.bench = !(p.bench && p.mode === 'return'); if (p.bench) p.mode = 'return'; controls(); draw(); }, 'Vergleichsindex', true) : null,
-      ...list.map((x) => chip(x.name + (x.open ? '' : ' (verkauft)'), p.compare.includes(x.key), colors[x.key] || 'var(--mute)', () => togglePos(x.key), x.first ? `seit dem ersten Kauf am ${dayLabel(x.first)}` : '')));
+      h('div', { class: 'cmp-wrap' },
+        h('button', { type: 'button', class: 'btn small cmp-btn' + (menuOpen ? ' on' : ''), 'aria-haspopup': 'menu', 'aria-expanded': String(menuOpen), onclick: () => { menuOpen = !menuOpen; menuFilter = ''; compareChips(d); if (menuOpen) compareRow.querySelector('.cmp-menu input, .cmp-menu .cmp-item')?.focus(); } },
+          'Vergleichen', count ? h('span', { class: 'cmp-count' }, String(count)) : null, h('span', { class: 'cmp-caret' }, '▾')),
+        menu),
+      ...chips);
+    if (menuOpen && !compareRow._outside) {
+      compareRow._outside = (e) => { if (menuOpen && !compareRow.querySelector('.cmp-wrap')?.contains(e.target)) { menuOpen = false; compareChips(current?.d); } };
+      document.addEventListener('pointerdown', compareRow._outside);
+    }
   }
 
   function togglePos(key) {
@@ -188,7 +228,7 @@ export function chartCard(o) {
     const evs = p.events && isHistory() ? (current.events?.events || []) : [];
     const events = evs.map((ev, k) => ({ t: Date.parse(ev.day + 'T12:00:00Z'), label: String(k + 1), tone: ev.ret >= 0 ? 'up' : 'down', active: k === openEvent, tip: eventTip(ev, current.events?.base || o.base, k + 1) }));
     const trades = isDepot && p.trades && isHistory() ? (d.trades || []).map((m) => ({ t: Date.parse(m.day + 'T12:00:00Z'), kind: m.kind, tip: tradeTip(m) })) : [];
-    const onEvent = (k) => { openEvent = openEvent === k ? -1 : k; draw(); };
+    const onEvent = (k) => { openEvent = openEvent === k ? -1 : k; if (k >= 3) showAllEvents = true; draw(); };
 
     fill(toggles, ...(isHistory() ? [
       h('label', { class: 'check small' }, h('input', { type: 'checkbox', checked: p.events, onchange: (e) => { p.events = e.target.checked; openEvent = -1; draw(); if (p.events) loadEvents(); } }), 'Wichtige Ereignisse'),
@@ -284,9 +324,11 @@ export function chartCard(o) {
   function renderEventList(evs) {
     if (!evs.length) { eventList.replaceChildren(); return; }
     const base = current.events?.base || o.base;
+    const LIMIT = 3;
+    const visible = showAllEvents || evs.length <= LIMIT + 1 ? evs : evs.slice(0, LIMIT);
     eventList.replaceChildren(
-      h('h3', null, 'Wichtige Ereignisse im Zeitraum'),
-      ...evs.map((ev, k) => {
+      h('h3', null, `Wichtige Ereignisse im Zeitraum (${evs.length})`),
+      ...visible.map((ev) => { const k = evs.indexOf(ev);
         const open = k === openEvent;
         const row = h('div', { class: 'ev-row' + (open ? ' open' : '') },
           h('button', { type: 'button', class: 'ev-head', 'aria-expanded': String(open), onclick: () => { openEvent = open ? -1 : k; draw(); } },
@@ -297,7 +339,10 @@ export function chartCard(o) {
             h('span', { class: 'ev-impact ' + cls(ev.ret) }, isDepot ? `${pct(ev.ret * 100)} · ${money(ev.gain, base, { sign: true, decimals: 0 })}` : pct(ev.ret * 100))),
           open ? eventDetail(ev, base) : null);
         return row;
-      }));
+      }),
+      evs.length > visible.length || showAllEvents && evs.length > LIMIT + 1
+        ? h('button', { type: 'button', class: 'link small ev-more', onclick: () => { showAllEvents = !showAllEvents; draw(); } }, showAllEvents ? 'Weniger anzeigen' : `Alle ${evs.length} Ereignisse anzeigen`)
+        : null);
   }
 
   function eventDetail(ev, base) {
@@ -337,7 +382,7 @@ export function chartCard(o) {
       h('div', { class: 'chart-head' }, h('h2', null, o.title), change, sub),
       h('div', { class: 'grow' }), modeWrap, segWrap),
     compareRow,
-    box, h('div', { class: 'chart-foot' }, legend, toggles), note, eventList);
+    box, h('div', { class: 'chart-foot' }, legend, h('div', { class: 'chart-foot-right' }, toggles, noteBtn)), note, eventList);
   cards.set(o.key, { el, refresh, at: Date.now() });
   if (cards.size > 12) cards.delete(cards.keys().next().value);
   return el;

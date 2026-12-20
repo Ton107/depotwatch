@@ -68,8 +68,8 @@ function isinRegion(isin, assetClass) {
   return ISIN_COUNTRY[String(isin || '').slice(0, 2)] || 'Sonstige';
 }
 
-/** Website guesses for logos (the user can always change them). */
-function guessDomain(name) {
+/** Website guesses for logos (kept for compatibility; see core/domains.js). */
+function guessDomainOld(name) {
   const n = String(name || '').toLowerCase();
   const known = {
     'nvidia': 'nvidia.com', 'alphabet': 'google.com', 'google': 'google.com', 'apple': 'apple.com',
@@ -89,5 +89,7 @@ function guessDomain(name) {
   for (const [k, v] of Object.entries(known)) if (n.includes(k)) return v;
   return '';
 }
+
+const guessDomain = (name, isin, assetClass) => require('./domains').guessDomain(name, isin, assetClass) || guessDomainOld(name);
 
 module.exports = { chooseYahooSymbol, cryptoSymbol, tradingViewCandidates, isinRegion, guessDomain, ISIN_COUNTRY };

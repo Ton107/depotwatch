@@ -10,7 +10,8 @@ const { normalizeTx, mergeTransactions, isIsin } = require('../core/model');
 const { buildLedger } = require('../core/ledger');
 const { buildHistory, sliceReturns, benchmarkByPosition, downsample, dayKey } = require('../core/history');
 const { estimateYear } = require('../core/tax');
-const { chooseYahooSymbol, cryptoSymbol, tradingViewCandidates, isinRegion, guessDomain } = require('../core/symbols');
+const { chooseYahooSymbol, cryptoSymbol, tradingViewCandidates, isinRegion } = require('../core/symbols');
+const { guessDomain } = require('../core/domains');
 const radarCore = require('../core/radar');
 const cal = require('../core/calendar');
 const { evaluateAlerts } = require('../core/alerts');
@@ -95,7 +96,7 @@ class Engine extends EventEmitter {
         this.instruments[p.key] = {
           key: p.key, isin: p.isin, name: p.name, assetClass: p.assetClass,
           symbol: p.assetClass === 'DERIVATIVE' ? null : undefined, symbolSource: 'auto',
-          domain: guessDomain(p.name),
+          domain: guessDomain(p.name, p.isin, p.assetClass), domainSource: 'auto',
         };
         changed = true;
       } else if (!this.instruments[p.key].name && p.name) {
@@ -194,7 +195,9 @@ class Engine extends EventEmitter {
     if (!ins) throw new Error('Unbekanntes Wertpapier');
     if (typeof patch.domain === 'string') {
       ins.domain = patch.domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-      await this.ensureLogos();
+      // an empty field hands the logo back to the automatic search
+      ins.domainSource = ins.domain ? 'manual' : 'auto';
+      if (!ins.domain) { delete ins.domainTried; await this.autoDomains(); } else await this.ensureLogos();
     }
     if (typeof patch.displayName === 'string') ins.displayName = patch.displayName.trim().slice(0, 60);
     this.save('instruments');
@@ -428,7 +431,7 @@ class Engine extends EventEmitter {
       await this.refreshQuotes();
       this.scheduleEarnings(500);
       this.scheduleRisk(1500);
-      await this.ensureLogos();
+      await this.autoDomains();
     })().catch(() => {});
   }
 
@@ -825,7 +828,7 @@ Antworte ausschließlich mit JSON: {"notes":[{"i":0,"text":"..."}]}`;
     if (!sym) throw new Error('Symbol fehlt');
     let q = null;
     try { q = await this.svc.yahoo.chart(sym, '1d', '5m'); } catch { /* added without price */ }
-    const item = { id: uid(), symbol: sym, name: name || q?.name || sym, addedAt: new Date().toISOString(), priceAtAdd: q?.price || null, currency: q?.currency || '', quoteType: q?.type || '', reason: String(reason || '').slice(0, 4000), decision, domain: guessDomain(name || q?.name || ''), ...(Number(targetPrice) > 0 ? { targetPrice: Number(targetPrice) } : {}) };
+    const item = { id: uid(), symbol: sym, name: name || q?.name || sym, addedAt: new Date().toISOString(), priceAtAdd: q?.price || null, currency: q?.currency || '', quoteType: q?.type || '', reason: String(reason || '').slice(0, 4000), decision, domain: guessDomain(name || q?.name || '', sym, q?.type === 'ETF' ? 'FUND' : q?.type === 'CRYPTOCURRENCY' ? 'CRYPTO' : ''), ...(Number(targetPrice) > 0 ? { targetPrice: Number(targetPrice) } : {}) };
     if (q) this.quotes[sym] = { ...q, points: downsample(q.points, 120).map((p) => [p[0], p[1]]), fetched: Date.now() };
     this.watchlist.push(item);
     this.save('watchlist');
@@ -933,6 +936,7 @@ Object.assign(Engine.prototype,
   require('./features/risk'),
   require('./features/decisions'),
   require('./features/reports'),
-  require('./features/events'));
+  require('./features/events'),
+  require('./features/logos'));
 
 module.exports = { Engine, isIsin };

@@ -123,6 +123,10 @@ const yahoo = {
   async chart(symbol, range = '1d') { await sleep(2); return intraday(symbol, range); },
   async daily(symbol, fromDay) { await sleep(2); return { currency: info(symbol).cur, series: dailySeries(symbol, fromDay) }; },
   async nextEarnings(symbol) { const r = seeded(symbol + 'e')(); return Date.now() + Math.floor(10 + r * 70) * 864e5; },
+  async profile(symbol) {
+    await sleep(2);
+    return { website: '', family: /EUNL|SXR8|VWCE/.test(symbol) ? 'iShares' : '', longName: '' };
+  },
   async earningsInfo(symbol) {
     const r = seeded(symbol + 'e')();
     return { calendarEvents: { earnings: { earningsDate: [{ raw: Math.floor(Date.now() / 1000) + Math.floor(10 + r * 70) * 86400 }], earningsAverage: { raw: 1.1 }, revenueAverage: { raw: 5e9 } } } };

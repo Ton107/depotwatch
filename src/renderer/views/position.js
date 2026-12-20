@@ -8,6 +8,11 @@ import { THESIS_TEMPLATES, thesisTemplate, suggestTemplate, JOURNAL_TEMPLATES, j
 const drafts = new Map();
 const draft = (k, init) => { if (!drafts.has(k)) drafts.set(k, typeof init === 'function' ? init() : init); return drafts.get(k); };
 
+const tabs = new Map();   // key -> 'overview' | 'thesis' | 'tx'
+
+/** Opens a position on a given tab (used by the journal and the reviews). */
+export function openPositionTab(ctx, key, tab) { tabs.set(key, tab); ctx.go('position', key); }
+
 export function render(root, s, ctx) {
   const key = ctx.route.key;
   const p = s.positions.find((x) => x.key === key);
@@ -36,6 +41,15 @@ export function render(root, s, ctx) {
       h('button', { class: 'btn', type: 'button', onclick: () => decisionModal(ctx, { key, name: item.name, side: 'buy' }) }, icon('check'), 'Kauf prüfen'),
       h('button', { class: 'btn', type: 'button', onclick: () => decisionModal(ctx, { key, name: item.name, side: 'sell' }) }, 'Verkauf prüfen')) : null));
 
+  // tabs keep the page short: the chart and figures first, thesis and journal, then the bookings
+  const due = Boolean(p?.reviewDue || p?.earnings?.reviewDue);
+  const tab = tabs.get(key) || 'overview';
+  const setTab = (t) => { tabs.set(key, t); ctx.rerender(); };
+  const tabBar = h('div', { class: 'tabs', role: 'tablist' },
+    [['overview', 'Überblick'], ['thesis', 'These & Journal'], ['tx', 'Buchungen']].map(([id, label]) =>
+      h('button', { type: 'button', role: 'tab', class: 'tab' + (tab === id ? ' on' : ''), 'aria-selected': String(tab === id), onclick: () => setTab(id) },
+        label, id === 'thesis' && due ? h('span', { class: 'tab-dot', title: 'Überprüfung fällig' }) : null)));
+
   if (p) {
     root.append(h('div', { class: 'kpis' },
       kpi('Wert', money(p.value, B), `${num(p.shares, 6)} Stück · ${pct(p.weight, { sign: false, decimals: 1 })} des Depots`),
@@ -45,6 +59,27 @@ export function render(root, s, ctx) {
       p.bench
         ? kpi(`vs. ${s.settings.benchmark.name}`, money(p.bench.diff, B, { sign: true }), `gleiches Geld im Index: ${money(p.bench.benchValue, B)} (${pct(p.bench.benchPct * 100)})`, cls(p.bench.diff))
         : kpi('Haltedauer', holding(p.holdingDays), p.firstBuy ? `seit ${date(p.firstBuy)}` : '')));
+  } else if (closed) {
+    root.append(h('div', { class: 'kpis' },
+      kpi('Status', 'Verkauft', closed.lastActivity ? `zuletzt ${date(closed.lastActivity)}` : ''),
+      kpi('Realisiert', money(closed.realized, B, { sign: true }), `aus ${money(closed.invested, B)} Einsatz`, cls(closed.realized)),
+      kpi('Dividenden', money(closed.dividends, B))));
+  }
+  root.append(tabBar);
+
+  if (tab === 'thesis') {
+    root.append(h('div', { class: 'grid2' }, thesisCard(s, ctx, key, item), journalCard(s, ctx, key, item, plan)));
+    return;
+  }
+  if (tab === 'tx') {
+    const tx = h('div', null, h('p', { class: 'mute' }, 'Buchungen werden geladen …'));
+    root.append(card('Buchungen', null, tx));
+    ctx.api.listTransactions({ key }).then((list) => clear(tx).append(txTable(list, B))).catch(() => clear(tx).append(h('p', { class: 'mute' }, 'Konnten nicht geladen werden.')));
+    return;
+  }
+
+  if (ins?.symbol) root.append(chartCard({ key, title: 'Kurs', base: B }));
+  if (p) {
     root.append(h('div', { class: 'grid3' },
       card(null, null, h('dl', { class: 'stat-list' },
         h('dt', null, 'Realisiert'), h('dd', { class: cls(p.realized) }, money(p.realized, B, { sign: true })),
@@ -60,18 +95,7 @@ export function render(root, s, ctx) {
     root.append(h('div', { class: 'grid2' },
       p.assetClass === 'STOCK' || p.earnings ? earningsCard(s, ctx, p, ins) : costCard(s, p),
       plan ? planCard(s, ctx, plan) : planEmptyCard(ctx, p)));
-  } else if (closed) {
-    root.append(h('div', { class: 'kpis' },
-      kpi('Status', 'Verkauft', closed.lastActivity ? `zuletzt ${date(closed.lastActivity)}` : ''),
-      kpi('Realisiert', money(closed.realized, B, { sign: true }), `aus ${money(closed.invested, B)} Einsatz`, cls(closed.realized)),
-      kpi('Dividenden', money(closed.dividends, B))));
   }
-
-  if (ins?.symbol) root.append(chartCard({ key, title: 'Kurs', base: B }));
-  root.append(h('div', { class: 'grid2' }, thesisCard(s, ctx, key, item), journalCard(s, ctx, key, item, plan)));
-  const tx = h('div', null, h('p', { class: 'mute' }, 'Buchungen werden geladen …'));
-  root.append(card('Buchungen', null, tx));
-  ctx.api.listTransactions({ key }).then((list) => clear(tx).append(txTable(list, B))).catch(() => clear(tx).append(h('p', { class: 'mute' }, 'Konnten nicht geladen werden.')));
 }
 
 function radarCard(s, key) {
@@ -142,6 +166,7 @@ async function startEarningsReview(ctx, s, p) {
   const reaction = await ctx.api.earningsReaction(p.key).catch(() => null);
   const t = journalTemplate('earnings');
   drafts.set('journal:' + p.key, { text: t.text({ name: p.name, position: p, earnings: p.earnings, thesis: s.theses[p.key], reaction }), kind: 'review', template: 'earnings', outcome: '' });
+  tabs.set(p.key, 'thesis');
   ctx.rerender();
   setTimeout(() => { const el = document.getElementById('journal-card'); el?.scrollIntoView({ behavior: 'smooth', block: 'start' }); el?.querySelector('textarea')?.focus(); }, 60);
 }
@@ -506,7 +531,7 @@ export async function domainDialog(ctx, ins) {
   const input = h('input', { type: 'text', value: ins.domain || '', placeholder: 'z. B. nvidia.com', 'aria-label': 'Website' });
   const v = await modal((close) => [
     h('h2', null, 'Logo für ' + ins.name),
-    h('p', { class: 'mute small' }, 'Das Logo wird über die Website des Unternehmens geladen (Favicon). Leer lassen für Initialen.'),
+    h('p', { class: 'mute small' }, 'Depotwatch sucht die Website und damit das Logo automatisch. Hier kannst du eine andere Website eintragen; leer lassen gibt die Suche wieder an Depotwatch zurück.'),
     input,
     h('footer', null, h('button', { class: 'btn', type: 'button', onclick: () => close(undefined) }, 'Abbrechen'), h('button', { class: 'btn primary', type: 'button', onclick: () => close(input.value) }, 'Speichern')),
   ]);

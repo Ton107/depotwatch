@@ -237,3 +237,17 @@ test('engine: chart events, trade markers and comparison lines', async () => {
   const news = await engine.eventHeadlines({ day: '2026-06-01', keys: ['US67066G1040'] });
   assert.ok(Array.isArray(news.headlines));
 });
+
+test('engine: logos are found without manual work, a typed domain stays', async () => {
+  const { engine } = await loaded();
+  engine.instruments.X1 = { key: 'X1', isin: '', name: 'Unbekannt AG', assetClass: 'STOCK', symbol: 'UNKN.DE' };
+  engine.svc.yahoo.profile = async () => ({ website: 'https://www.unbekannt-ag.de/de', family: '', longName: '' });
+  engine.svc.logos.logo = async (d) => 'data:image/png;base64,' + d;
+  await engine.autoDomains();
+  assert.equal(engine.instruments.X1.domain, 'unbekannt-ag.de');
+  assert.equal(engine.instruments.US67066G1040.domain, 'nvidia.com');
+  await engine.setInstrument('US67066G1040', { domain: 'example.com' });
+  assert.equal(engine.instruments.US67066G1040.domainSource, 'manual');
+  await engine.autoDomains();
+  assert.equal(engine.instruments.US67066G1040.domain, 'example.com');
+});

@@ -23,16 +23,18 @@ const VIEWS = { overview, position, radar, calendar, watchlist, analysis, alloca
 const NAV = [
   ['overview', 'Übersicht'],
   ['week', 'Wochenrückblick'],
-  ['radar', 'Radar'],
-  ['calendar', 'Kalender'],
-  ['watchlist', 'Watchlist'],
   ['analysis', 'Analyse'],
   ['allocation', 'Zielaufteilung'],
   ['taxes', 'Steuern & Erträge'],
+  ['radar', 'Radar'],
+  ['calendar', 'Kalender'],
+  ['watchlist', 'Watchlist'],
   ['journal', 'Thesen & Journal'],
   ['data', 'Daten & Import'],
   ['settings', 'Einstellungen'],
 ];
+/** Section headings in the sidebar, before the page they start with. */
+const NAV_GROUPS = { analysis: 'Depot', radar: 'Beobachten', journal: 'Entscheiden', data: 'Verwaltung' };
 const TITLES = { ...Object.fromEntries(NAV), position: 'Position', setup: 'Einrichtung', report: 'Jahresbericht' };
 
 const side = document.getElementById('side');
@@ -136,8 +138,10 @@ function renderSide() {
       h('div', { class: 'v' }, money(t.value, s.base, { decimals: 0 })),
       h('div', { class: 'd ' + cls(t.dayAbs) }, `${pct(t.dayPct)} · ${money(t.dayAbs, s.base, { sign: true, decimals: 0 })} heute`)) : null,
     h('button', { class: 'search-btn', type: 'button', onclick: () => openPalette(ctx, NAV) }, icon('search'), h('span', null, 'Suchen'), h('span', { class: 'kbd' }, api.platform === 'darwin' ? '⌘K' : 'Strg K')),
-    h('nav', { class: 'menu' }, NAV.map(([v, label]) => h('button', { type: 'button', 'aria-current': v === active ? 'page' : null, onclick: () => go(v) },
-      icon(v), label, badges[v] ? h('span', { class: 'badge ' + badges[v][1] }, String(badges[v][0])) : null))),
+    h('nav', { class: 'menu' }, NAV.map(([v, label]) => [
+      NAV_GROUPS[v] ? h('div', { class: 'menu-group' }, NAV_GROUPS[v]) : null,
+      h('button', { type: 'button', 'aria-current': v === active ? 'page' : null, onclick: () => go(v) },
+        icon(v), label, badges[v] ? h('span', { class: 'badge ' + badges[v][1] }, String(badges[v][0])) : null)])),
     h('div', { class: 'side-foot' },
       h('div', null, s.status.quotes.at ? `Kurse ${ago(s.status.quotes.at)}` : 'Noch keine Kurse', s.status.quotes.msg ? h('div', { class: 'down' }, s.status.quotes.msg) : null),
       h('div', null, h('button', { class: 'btn small', type: 'button', onclick: async () => { await attempt(() => api.refresh(), 'Aktualisiert'); invalidateCharts(); } }, icon('refresh'), 'Aktualisieren')),

@@ -107,4 +107,14 @@ async function earningsInfo(symbol) {
   return JSON.parse(r.data)?.quoteSummary?.result?.[0] || null;
 }
 
-module.exports = { chart, daily, search, nextEarnings, earningsInfo, parseChart };
+/** Company website (assetProfile) or fund family (fundProfile), used to find the logo. */
+async function profile(symbol) {
+  const c = await getCrumb();
+  const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=assetProfile,fundProfile,quoteType&crumb=${encodeURIComponent(c)}`;
+  const r = await request(url, { cookies: true, timeout: 10000 });
+  if (!r.ok) throw new HttpError(`Yahoo-Profil: HTTP ${r.status}`, r.status);
+  const res = JSON.parse(r.data)?.quoteSummary?.result?.[0] || {};
+  return { website: res.assetProfile?.website || '', family: res.fundProfile?.family || '', longName: res.quoteType?.longName || '' };
+}
+
+module.exports = { chart, daily, search, nextEarnings, earningsInfo, profile, parseChart };

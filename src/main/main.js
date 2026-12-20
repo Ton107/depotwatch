@@ -228,7 +228,7 @@ async function dailyJobs() {
 async function startup() {
   await engine.resolveSymbols().catch(() => {});
   await engine.refreshQuotes().catch(() => {});
-  engine.ensureLogos().catch(() => {});
+  engine.autoDomains().catch(() => {});
   setTimeout(dailyJobs, 4000);
 }
 

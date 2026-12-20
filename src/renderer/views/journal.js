@@ -1,7 +1,7 @@
 import { h } from '../lib/dom.js';
 import { date, pct } from '../lib/format.js';
 import { card, logo, attempt, confirmBox } from '../lib/ui.js';
-import { journalList } from './position.js';
+import { journalList, openPositionTab } from './position.js';
 import { JOURNAL_TEMPLATES, REVIEW_OUTCOMES, thesisTemplate } from '../lib/templates.js';
 
 const form = { key: '', text: '', kind: 'note', template: '', outcome: '' };
@@ -57,6 +57,6 @@ export function render(root, s, ctx) {
 }
 
 function listOf(list, s, ctx, sub) {
-  return h('div', { style: { display: 'grid', gap: '8px' } }, list.map((p) => h('button', { class: 'link', type: 'button', onclick: () => ctx.go('position', p.key), style: { display: 'flex', gap: '10px', alignItems: 'center', color: 'var(--ink)' } },
+  return h('div', { style: { display: 'grid', gap: '8px' } }, list.map((p) => h('button', { class: 'link', type: 'button', onclick: () => openPositionTab(ctx, p.key, 'thesis'), style: { display: 'flex', gap: '10px', alignItems: 'center', color: 'var(--ink)' } },
     logo(p), h('span', null, h('b', null, p.name), h('span', { class: 'sub mute small', style: { display: 'block' } }, sub(p))))));
 }
