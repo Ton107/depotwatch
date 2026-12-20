@@ -125,7 +125,9 @@ function sliceReturns(points) {
   if (!points.length) return [];
   const b0 = 1 + points[0].twr;
   const bb0 = points[0].benchTwr !== undefined ? 1 + points[0].benchTwr : undefined;
-  return points.map((p) => ({
+  let netIn = 0; // money paid in (buys, transfers in) minus money taken out after the first day of the slice
+  return points.map((p, i) => ({
+    netIn: i ? (netIn += p.flow || 0) : 0,
     day: p.day,
     value: p.value,
     invested: p.invested,

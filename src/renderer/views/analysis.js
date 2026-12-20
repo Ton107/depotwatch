@@ -1,6 +1,7 @@
 import { h, clear } from '../lib/dom.js';
 import { money, pct, cls, date, price, CLASS_NAMES } from '../lib/format.js';
-import { card, logo, kpi, riskBadge, spinner, toast } from '../lib/ui.js';
+import { card, logo, kpi, riskBadge, spinner, toast, seg } from '../lib/ui.js';
+import { donut, foldItems, columns } from '../lib/viz.js';
 
 // slow reports (they need price histories) are cached for a few minutes
 const cache = new Map();
@@ -12,11 +13,46 @@ function lazy(box, key, loader, draw, ttl = 10 * 60e3) {
     .catch((e) => { clear(box).append(h('p', { class: 'mute' }, 'Konnte nicht berechnet werden: ' + String(e?.message || e).replace(/^Error invoking remote method 'api': (Error: )?/, ''))); });
 }
 
-function allocCard(title, rows, limit) {
-  return card(title, null, h('div', { class: 'alloc' }, rows.map((r) => h('div', { class: 'row' },
+function allocCard(title, rows, limit, actions = null) {
+  return card(title, actions, h('div', { class: 'alloc' }, rows.map((r) => h('div', { class: 'row' },
     h('span', { title: r.label }, r.label),
     h('div', { class: 'bar' + ((r.warn ?? (limit && r.pct > limit)) ? ' warn' : '') }, h('i', { style: { width: Math.min(100, r.pct).toFixed(1) + '%' } })),
     h('span', { class: 'num', style: { textAlign: 'right' } }, pct(r.pct, { sign: false, decimals: 1 }))))));
+}
+
+/** Share of a whole as a donut with legend; values in the base currency. */
+function donutCard(title, rows, B) {
+  const items = foldItems(rows.map((r) => ({ label: r.label, value: r.value })));
+  const total = items.reduce((a, x) => a + x.value, 0);
+  return card(title, null, donut(items, {
+    size: 150, compact: true, label: title,
+    center: { value: String(items.length), label: items.length === 1 ? 'Gruppe' : 'Gruppen' },
+    format: (v, share) => `${pct(share * 100, { sign: false, decimals: 1 })} · ${money(v, B, { decimals: 0 })}`,
+  }), total ? null : h('p', { class: 'mute small' }, 'Noch keine Werte.'));
+}
+
+let weightView = 'bars';
+
+/** Time-weighted return per month as columns, gains without new money in the tooltip. */
+function monthlyCard(box, d) {
+  const MON = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+  const ms = d.months || [];
+  if (ms.length < 2) { box.append(h('p', { class: 'mute' }, 'Die Monatswerte erscheinen, sobald die Kurshistorie geladen ist.')); return; }
+  const items = ms.map((m) => {
+    const [y, mo] = m.month.split('-').map(Number);
+    return {
+      value: m.pct, short: MON[mo - 1] + (mo === 1 ? ' ' + String(y).slice(2) : ''),
+      label: `${MON[mo - 1]} ${y}${m.partial ? ' (bis heute)' : ''}`,
+      tip: [`Rendite ${pct(m.pct)}`, `Gewinn ${money(m.gain, d.base, { sign: true, decimals: 0 })}`, ...(m.netIn >= 1 ? [`neu investiert ${money(m.netIn, d.base, { decimals: 0 })}`] : m.netIn <= -1 ? [`verkauft ${money(-m.netIn, d.base, { decimals: 0 })}`] : [])],
+    };
+  });
+  const pos = ms.filter((m) => m.pct > 0).length;
+  const best = ms.reduce((a, m) => (m.pct > a.pct ? m : a));
+  const worst = ms.reduce((a, m) => (m.pct < a.pct ? m : a));
+  const name = (m) => { const [y, mo] = m.month.split('-').map(Number); return `${MON[mo - 1]} ${y}`; };
+  box.append(columns(items, { height: 220, label: 'Rendite pro Monat', format: (v) => pct(v, { decimals: Math.abs(v) < 10 ? 1 : 0 }) }),
+    h('p', { class: 'mute small', style: { margin: '8px 0 0' } },
+      `${pos} von ${ms.length} Monaten im Plus. Bester Monat ${name(best)} (${pct(best.pct)}), schwächster ${name(worst)} (${pct(worst.pct)}). Zeitgewichtet, neu investiertes Geld zählt nicht als Gewinn.`));
 }
 
 export function render(root, s, ctx) {
@@ -25,12 +61,25 @@ export function render(root, s, ctx) {
   if (!s.positions.length) { root.append(h('p', { class: 'mute' }, 'Noch keine Positionen.')); return; }
   const lim = s.settings.concentrationLimit;
   const posRows = s.positions.map((p) => ({ label: p.name, pct: p.weight, warn: Boolean(p.overLimit) }));
+  const weightTitle = `Gewichtung${lim ? ` (Grenze je Einzelwert ${lim} %)` : ''}`;
+  const weightSwitch = seg([['bars', 'Balken'], ['donut', 'Kuchen']], weightView, (v) => { weightView = v; ctx.rerender(); }, 'Darstellung der Gewichtung');
+  const weightCard = weightView === 'donut'
+    ? card(weightTitle, weightSwitch, donut(foldItems(s.positions.map((p) => ({ label: p.name, value: p.value, onclick: () => ctx.go('position', p.key) }))), {
+      size: 200, label: 'Gewichtung',
+      center: { value: String(s.positions.length), label: 'Positionen' },
+      format: (v, share) => `${pct(share * 100, { sign: false, decimals: 1 })} · ${money(v, B, { decimals: 0 })}`,
+    }))
+    : allocCard(weightTitle, posRows, lim, weightSwitch);
   root.append(h('div', { class: 'grid2' },
-    allocCard(`Gewichtung${lim ? ` (Grenze je Einzelwert ${lim} %)` : ''}`, posRows, lim),
+    weightCard,
     h('div', { style: { display: 'grid', gap: '18px', alignContent: 'start' } },
-      allocCard('Anlageklassen', s.allocation.byClass),
-      allocCard('Währungen (Kursnotiz)', s.allocation.byCurrency),
-      allocCard('Länder (nach ISIN, ETFs gesammelt)', s.allocation.byRegion))));
+      donutCard('Anlageklassen', s.allocation.byClass, B),
+      donutCard('Währungen (Kursnotiz)', s.allocation.byCurrency, B),
+      donutCard('Länder (nach ISIN, ETFs gesammelt)', s.allocation.byRegion, B))));
+
+  const monthBox = h('div');
+  root.append(h('section', { class: 'card' }, h('header', null, h('h2', null, 'Rendite pro Monat'), h('div', { class: 'grow' }), h('span', { class: 'mute small' }, 'letzte 24 Monate')), monthBox));
+  lazy(monthBox, 'months:' + s.transactionsCount, () => ctx.api.monthlyReturns(), (d) => monthlyCard(monthBox, d));
 
   // benchmark comparison per position
   const withBench = s.positions.filter((p) => p.bench);

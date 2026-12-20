@@ -1,6 +1,7 @@
 import { h, clear } from '../lib/dom.js';
 import { money, pct, cls } from '../lib/format.js';
 import { card, attempt, logo, riskBadge, RISK_NAMES, toast } from '../lib/ui.js';
+import { donut } from '../lib/viz.js';
 import { riskDialog } from './position.js';
 
 let draft = null;          // target percentages being edited
@@ -38,7 +39,15 @@ export function render(root, s, ctx) {
       h('span', { class: 'num r small mute' }, money(r.value, B, { decimals: 0 })));
   });
   root.append(card('Risikoklassen: Ist und Ziel', h('span', { class: 'mute small' }, `Toleranz ±${a.tolerance || 5} Prozentpunkte`),
-    h('div', { class: 'tgt' }, h('div', { class: 'tgt-row head small mute' }, h('span', null, 'Klasse'), h('span', null, 'Ist (Balken) und Ziel (Strich)'), h('span', { class: 'r' }, 'Ist'), h('span', null, 'Ziel'), h('span', { class: 'r' }, 'Abweichung'), h('span', { class: 'r' }, 'Wert')), rows),
+    h('div', { class: 'tgt-wrap' },
+      h('div', { class: 'tgt-donut' },
+        donut((a.byRisk || []).map((r) => ({ label: `${r.cls} ${RISK_NAMES[r.cls] || ''}`, value: r.value, color: `var(--c${r.cls})` })), {
+          size: 180, legend: false, label: 'Ist und Ziel nach Risikoklasse',
+          center: { value: 'Ist', label: 'innen: Ziel' },
+          format: (v, share) => pct(share * 100, { sign: false, decimals: 1 }),
+          ring: [1, 2, 3, 4, 5].map((c) => ({ value: Number(draft[c]) || 0, color: `var(--c${c})` })),
+        })),
+    h('div', { class: 'tgt' }, h('div', { class: 'tgt-row head small mute' }, h('span', null, 'Klasse'), h('span', null, 'Ist (Balken) und Ziel (Strich)'), h('span', { class: 'r' }, 'Ist'), h('span', null, 'Ziel'), h('span', { class: 'r' }, 'Abweichung'), h('span', { class: 'r' }, 'Wert')), rows)),
     h('div', { class: 'actions', style: { marginTop: '14px' } },
       h('span', { class: 'small ' + (Math.round(sum) === 100 ? 'mute' : 'down') }, `Summe der Ziele: ${Math.round(sum)} %${Math.round(sum) === 100 ? '' : ' (wird beim Speichern auf 100 % umgerechnet)'}`),
       h('div', { style: { flex: 1 } }),

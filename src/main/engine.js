@@ -574,11 +574,11 @@ class Engine extends EventEmitter {
     return {
       kind: 'history',
       currency: this.base,
-      points: pts.map((p) => ({ t: Date.parse(p.day + 'T12:00:00Z'), v: p.value, inv: p.invested, r: p.ret * 100, b: p.benchRet !== undefined ? p.benchRet * 100 : undefined })),
+      points: pts.map((p) => ({ t: Date.parse(p.day + 'T12:00:00Z'), v: p.value, inv: p.invested, n: p.netIn, r: p.ret * 100, b: p.benchRet !== undefined ? p.benchRet * 100 : undefined })),
       baseline: pts[0]?.value,
       benchName: this.settings.benchmark?.name || this.settings.benchmark?.symbol,
       unpriced: h.unpriced.map((k) => this.instruments[k]?.name || k),
-      note: 'Echte Historie aus deinen Buchungen. Rendite zeitgewichtet, Ein- und Auszahlungen verzerren sie nicht.',
+      note: 'Echte Historie aus deinen Buchungen. Gewinn und Rendite ohne dein neu investiertes Geld; die Rendite ist zeitgewichtet.',
     };
   }
 

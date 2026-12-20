@@ -96,8 +96,23 @@ export function chartCard(o) {
     } else {
       const first = d.baseline ?? pts[0].v;
       const last = pts[pts.length - 1].v;
-      const diff = last - first;
-      const rel = first ? (last / first - 1) * 100 : 0;
+      const isHist = d.kind === 'history';
+      // in the history, new money is not a gain: subtract what was paid in and use the time-weighted return
+      const gainAt = (i) => (isHist ? pts[i].v - first - (pts[i].n || 0) : pts[i].v - first);
+      // percent on the money actually at work (Modified Dietz): start value plus each deposit,
+      // weighted by how long it was invested. Same sign as the gain in euro.
+      const relAt = (i) => {
+        if (!isHist) return first ? (pts[i].v / first - 1) * 100 : 0;
+        const T = pts[i].t - pts[0].t;
+        let capital = first;
+        for (let j = 1; j <= i; j++) {
+          const f = (pts[j].n || 0) - (pts[j - 1].n || 0);
+          if (f) capital += f * (T > 0 ? (pts[i].t - pts[j].t) / T : 0);
+        }
+        return capital > 0 ? (gainAt(i) / capital) * 100 : 0;
+      };
+      const diff = gainAt(pts.length - 1);
+      const rel = relAt(pts.length - 1);
       const isPrice = d.kind === 'price';
       change.textContent = isPrice ? `${pct(rel)}` : `${money(diff, cur, { sign: true })} · ${pct(rel)}`;
       change.className = 'chg ' + cls(diff);
@@ -114,9 +129,12 @@ export function chartCard(o) {
         markers: d.markers || [],
         yFmt: (v) => isPrice ? price(v, cur) : money(v, cur, { decimals: 0 }),
         xFmt,
-        tip: (i, x) => [when(x.t), isPrice ? price(x.v, cur) : money(x.v, cur), `${pct(first ? (x.v / first - 1) * 100 : 0)} im Zeitraum`, ...(d.kind === 'history' && Number.isFinite(pts[i].inv) ? [`Einstand ${money(pts[i].inv, cur)}`] : [])],
+        tip: (i, x) => [when(x.t), isPrice ? price(x.v, cur) : money(x.v, cur),
+          isHist ? `Gewinn ${money(gainAt(i), cur, { sign: true })} · ${pct(relAt(i))} aufs eingesetzte Geld` : `${pct(relAt(i))} im Zeitraum`,
+          ...(isHist && pts[i].n >= 1 ? [`neu investiert ${money(pts[i].n, cur)}`] : isHist && pts[i].n <= -1 ? [`mehr verkauft als gekauft ${money(-pts[i].n, cur)}`] : []),
+          ...(isHist && Number.isFinite(pts[i].inv) ? [`Einstand ${money(pts[i].inv, cur)}`] : [])],
       });
-      note.textContent = [d.note, d.unpriced?.length ? `Ohne Kursdaten, zum Einstand bewertet: ${d.unpriced.join(', ')}.` : ''].filter(Boolean).join(' ');
+      note.textContent = [isHist ? 'Gewinn ohne neu investiertes Geld, Prozent bezogen auf das eingesetzte Geld. Die zeitgewichtete Rendite steht unter „Rendite“.' : d.note, d.unpriced?.length ? `Ohne Kursdaten, zum Einstand bewertet: ${d.unpriced.join(', ')}.` : ''].filter(Boolean).join(' ');
     }
   }
 

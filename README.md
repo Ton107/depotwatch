@@ -41,7 +41,7 @@ Die meisten Depot-Apps zeigen dir vor allem eins: wie sich die Kurse heute beweg
 | **Einrichtung** | Assistent beim ersten Start: Anlageprofil (6 Fragen), Zielaufteilung, eigene Regeln, Import, Risikoklassen prüfen, Menüleiste, Claude. Jederzeit erneut startbar. |
 | **Import** | Trade-Republic-Transaktionsexport (CSV), allgemeine Buchungslisten (deutsch oder englisch, `;` oder `,`), Bestandslisten, Erfassung von Hand. Auf Wunsch automatisch aus dem Downloads-Ordner. Doppelte Buchungen werden erkannt. Name, IBAN und Verwendungszweck werden nie übernommen. |
 | **Kurse** | Automatische Zuordnung der ISIN zu einem Kurssymbol, Krypto in Euro, Fremdwährungen in Euro umgerechnet, manuelle Korrektur möglich. |
-| **Übersicht** | Depotwert, heute, seit Kauf, 7 und 30 Tage, seit Jahresbeginn, offene Aufgaben (fällige Reviews, erreichte Tranchen, Klassen außerhalb des Ziels), Chart 1T bis Max. |
+| **Übersicht** | Depotwert, heute, seit Kauf, 7 und 30 Tage, seit Jahresbeginn, offene Aufgaben (fällige Reviews, erreichte Tranchen, Klassen außerhalb des Ziels), Chart 1T bis Max (Gewinn ohne neu investiertes Geld), Depot-Karte mit Kacheln nach Gewicht und Entwicklung. |
 | **Risikoklassen & Zielaufteilung** | Fünf Klassen, automatisch aus Schwankung und größtem Rückgang des letzten Jahres und der Art des Wertpapiers, mit Begründung, änderbar. Ziel pro Klasse und optional pro Position, Toleranz, Sparraten-Verteiler (nur Käufe), Rebalancing zur Information. |
 | **Entscheidungs-Check** | Kauf und Verkauf gegen deine Regeln prüfen: Gewicht nach dem Kauf, Zielaufteilung, These vorhanden, Radar, Abstand zu Quartalszahlen, fallendes Messer, Rally-Bremse, Gebühr, Steuer nach FIFO, Krypto-Haltefrist. Ergebnis als Journal-Eintrag. |
 | **Tranchenplan** | Eine Position in Schritten aufbauen: nach Kursmarken oder Terminen, Fortschritt, Käufe werden automatisch zugeordnet, Mitteilung bei erreichter Marke. Auch für Watchlist-Ideen. |
@@ -51,7 +51,7 @@ Die meisten Depot-Apps zeigen dir vor allem eins: wie sich die Kurse heute beweg
 | **Radar** | Ampel aus *Neu bewerten*, *Beobachten*, *Nur Rauschen* und *Ruhig*, mit Begründung, welche Regel gegriffen hat. Optional genauer mit Claude. |
 | **Watchlist** | Ideen mit Begründung, Entscheidung und Kaufmarke. Zeigt später, ob Draußenbleiben richtig war. |
 | **Wochenrückblick** | Einmal pro Woche reicht: Depot gegen Index, Gewinner und Verlierer, was ansteht. Auf Wunsch als Mitteilung am Sonntagabend. |
-| **Analyse** | Gewichtung, Anlageklassen, Währungen, Länder, jede Position gegen den Index, Risiko (Schwankung, größter Rückgang, Beta), Stresstest mit fünf Szenarien, Verhaltens-Spiegel (Dispositionseffekt, Verkäufe im Rückblick, Gebühren). |
+| **Analyse** | Gewichtung als Balken oder Kuchen, Anlageklassen, Währungen und Länder als Kuchen, Rendite pro Monat, jede Position gegen den Index, Risiko (Schwankung, größter Rückgang, Beta), Stresstest mit fünf Szenarien, Verhaltens-Spiegel (Dispositionseffekt, Verkäufe im Rückblick, Gebühren). |
 | **Steuern & Erträge** | Schätzung für Deutschland: Abgeltungsteuer und Soli, Kirchensteuer, Aktienverlusttopf, Teilfreistellung, Krypto-Haltefrist, Sparerpauschbetrag. Freibetrag-Optimierer zum Jahresende. Vergleich mit dem, was der Broker einbehalten hat. |
 | **Jahresbericht** | Rendite, Erträge, Steuern, Aufteilung und Disziplin eines Jahres, als PDF speicherbar. |
 | **Bedienung** | Schnellsuche mit ⌘K (Windows und Linux: Strg K) für Seiten, Positionen und Aktionen. Hell und dunkel. |

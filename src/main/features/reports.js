@@ -65,6 +65,30 @@ module.exports = {
     return { week: fn(dayAgo(7)), month: fn(dayAgo(30)), ytd: fn(`${y - 1}-12-31`) };
   },
 
+  /**
+   * Return per calendar month from the portfolio history: time-weighted percent and the gain in
+   * money without new deposits. The last month runs until today.
+   */
+  async monthlyReturns(months = 24) {
+    const h = await this.portfolioHistory();
+    const pts = (h?.points || []).filter((p) => p.value > 0 || p.flow);
+    if (pts.length < 2) return { months: [], base: this.base };
+    const out = [];
+    let start = pts[0];
+    let flows = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const p = pts[i];
+      flows += p.flow || 0;
+      const lastOfMonth = i === pts.length - 1 || pts[i + 1].day.slice(0, 7) !== p.day.slice(0, 7);
+      if (!lastOfMonth) continue;
+      const pctM = ((1 + p.twr) / (1 + start.twr) - 1) * 100;
+      out.push({ month: p.day.slice(0, 7), pct: pctM, gain: p.value - start.value - flows, netIn: flows, value: p.value, partial: i === pts.length - 1 });
+      start = p;
+      flows = 0;
+    }
+    return { months: out.slice(-months), base: this.base };
+  },
+
   /** Price change of each position since a day (quote currency), from the daily cache. */
   positionChangeSince(row, startDay) {
     const c = row.symbol && this.daily[row.symbol];

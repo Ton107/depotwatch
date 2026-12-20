@@ -130,6 +130,10 @@ test('history: value, time-weighted return and benchmark replay', () => {
   close(points[3].invested, 300);
   const sl = sliceReturns(points.slice(1));
   close(sl[2].ret, -0.5);
+  // the chart's gain in a range must not count the second buy (200 €) as profit
+  close(sl[1].netIn, 200);
+  close(sl[1].value - sl[0].value - sl[1].netIn, 0);
+  close(sl[2].value - sl[0].value - sl[2].netIn, -200);
   const byPos = benchmarkByPosition([{ key: 'A', lots: [{ date: '2025-01-01', shares: 20, costPerShare: 15 }] }], bench, { A: 200 });
   close(byPos.A.benchValue, 300);
   close(byPos.A.diff, -100);

@@ -75,6 +75,7 @@ const API = {
   rebalancePlan: () => engine.rebalancePlan(),
   riskReport: () => engine.riskReport(),
   behaviorReport: () => engine.behaviorReport(),
+  monthlyReturns: () => engine.monthlyReturns(),
   decisionCheck: (p) => engine.decisionCheck(p || {}),
   saveDecision: (p) => engine.saveDecision(p || {}),
   previewTranches: (p) => makeTranches(p || {}),

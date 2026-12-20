@@ -1,6 +1,7 @@
 import { h } from '../lib/dom.js';
 import { money, pct, price, cls, num, CLASS_NAMES, STATUS_NAMES, relDay, dayName } from '../lib/format.js';
-import { kpi, logo, card, emptyState, riskBadge } from '../lib/ui.js';
+import { kpi, logo, card, emptyState, riskBadge, seg } from '../lib/ui.js';
+import { treemap } from '../lib/viz.js';
 import { chartCard } from '../lib/chartcard.js';
 import { importBox } from './data.js';
 
@@ -40,10 +41,34 @@ export function render(root, s, ctx) {
   }
 
   root.append(h('div', { class: 'grid2', style: { gridTemplateColumns: 'minmax(0,2fr) minmax(0,1fr)' } },
-    chartCard({ key: 'portfolio', title: 'Depot', base: B }),
+    h('div', { style: { display: 'grid', gap: '18px', alignContent: 'start' } }, chartCard({ key: 'portfolio', title: 'Depot', base: B }), mapCard(s, ctx)),
     h('div', { style: { display: 'grid', gap: '18px', alignContent: 'start' } }, glanceCard(s, ctx), radarCard(s, ctx), nextCard(s, ctx))));
 
   root.append(positionsTable(s, ctx));
+}
+
+let mapMode = 'day';
+const MAP_MODES = [['day', 'Heute'], ['week', '7 Tage'], ['month', '30 Tage'], ['since', 'Seit Kauf']];
+
+/** Depot map: each tile is a position, its area the weight, its colour the change. */
+function mapCard(s, ctx) {
+  const B = s.base;
+  const changeOf = (p) => (mapMode === 'day' ? (p.priced ? p.dayPct : NaN) : mapMode === 'since' ? p.unrealPct : p.change?.[mapMode]);
+  const scale = { day: 3, week: 6, month: 10, since: 40 }[mapMode];
+  const label = MAP_MODES.find((m) => m[0] === mapMode)[1];
+  const items = s.positions.filter((p) => p.value > 0).map((p) => {
+    const c = changeOf(p);
+    return {
+      label: p.name, value: p.value, change: c,
+      detail: Number.isFinite(c) ? pct(c) : 'ohne Kurs',
+      tip: [`${label}: ${Number.isFinite(c) ? pct(c) : '–'}`, `Wert ${money(p.value, B)} · ${pct(p.weight, { sign: false, decimals: 1 })} des Depots`],
+      onclick: () => ctx.go('position', p.key),
+    };
+  });
+  return h('section', { class: 'card' },
+    h('header', null, h('h2', null, 'Depot-Karte'), h('span', { class: 'mute small' }, 'Fläche = Gewicht, Farbe = Entwicklung'), h('div', { class: 'grow' }),
+      seg(MAP_MODES, mapMode, (m) => { mapMode = m; ctx.rerender(); }, 'Zeitraum der Depot-Karte')),
+    treemap(items, { height: 240, scale }));
 }
 
 /** Longer periods, open tasks and the target allocation at a glance. */

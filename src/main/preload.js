@@ -15,7 +15,7 @@ const METHODS = [
   'exportPositions', 'exportTransactions', 'backup', 'restore', 'resetAll',
   'openExternal', 'showDataFolder', 'appInfo', 'meta',
   'refreshEarnings', 'setEarningsDate', 'earningsReaction', 'setRiskClass', 'computeRisk', 'profileFor',
-  'distributeSavings', 'rebalancePlan', 'riskReport', 'behaviorReport', 'decisionCheck', 'saveDecision',
+  'distributeSavings', 'rebalancePlan', 'riskReport', 'behaviorReport', 'monthlyReturns', 'decisionCheck', 'saveDecision',
   'previewTranches', 'savePlan', 'deletePlan', 'weeklyReview', 'reportData', 'exportReport', 'reportReady',
   'devilsAdvocate', 'testConnections',
 ];

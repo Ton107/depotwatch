@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.1 – 2026-12-20
+
+### Behoben
+
+- Der Depot-Chart im Modus „Wert“ hat neu investiertes Geld als Gewinn gezählt. Dadurch standen zum Beispiel auf 1 Jahr +200 %, obwohl nur nachgekauft wurde. Jetzt zeigt er den Gewinn ohne Einzahlungen und die Rendite auf das eingesetzte Geld. Im Modus „Rendite“ steht weiter die zeitgewichtete Rendite.
+
+### Neu
+
+- **Depot-Karte** in der Übersicht: jede Position als Kachel, Fläche nach Gewicht, Farbe nach Entwicklung (heute, 7 Tage, 30 Tage, seit Kauf).
+- **Kuchendiagramme** in der Analyse für Anlageklassen, Währungen und Länder, die Gewichtung wahlweise als Balken oder Kuchen.
+- **Rendite pro Monat** als Säulendiagramm (letzte 24 Monate, zeitgewichtet, mit Gewinn und Einzahlungen im Tooltip).
+- **Ist- und Ziel-Ring** in der Zielaufteilung.
+
 ## 1.1.0 – 2026-12-20
 
 ### Neu

@@ -199,3 +199,19 @@ test('engine: tranche plan for a watchlist idea', async () => {
   engine.deletePlan(plan.id);
   assert.equal(engine.plansView().length, 0);
 });
+
+test('engine: monthly returns leave new money out', async () => {
+  const { engine } = await loaded();
+  const r = await engine.monthlyReturns();
+  assert.ok(r.months.length >= 6);
+  const h = await engine.portfolioHistory();
+  const first = h.points.find((p) => p.value > 0);
+  const last = h.points[h.points.length - 1];
+  const flows = h.points.filter((p) => p.day > first.day).reduce((a, p) => a + (p.flow || 0), 0);
+  // the monthly gains add up to the total gain without deposits
+  const sum = r.months.reduce((a, m) => a + m.gain, 0);
+  assert.ok(Math.abs(sum - (last.value - first.value - flows)) < 0.01, `${sum}`);
+  const compound = r.months.reduce((a, m) => a * (1 + m.pct / 100), 1) - 1;
+  assert.ok(Math.abs(compound - ((1 + last.twr) / (1 + first.twr) - 1)) < 1e-9);
+  assert.ok(r.months.every((m) => Math.abs(m.pct) < 60), 'no month jumps because of a deposit');
+});
