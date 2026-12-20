@@ -2,7 +2,7 @@
   "name": "depotwatch",
   "productName": "Depotwatch",
   "desktopName": "depotwatch.desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Portfolio-Tracker für die Menüleiste: Depot importieren, Tagesperformance, Historie, News-Radar mit festen Regeln, Makro- und Quartalszahlen-Kalender, Investment-Thesen. Alles lokal.",
   "main": "src/main/main.js",
   "author": "Depotwatch contributors",
@@ -73,7 +73,9 @@
       "extendInfo": {
         "LSUIElement": false
       },
-      "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
+      "identity": "-",
+      "hardenedRuntime": false
     },
     "win": {
       "target": [

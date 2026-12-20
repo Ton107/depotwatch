@@ -67,7 +67,12 @@ Die meisten Depot-Apps zeigen dir vor allem eins: wie sich die Kurse heute beweg
 Unter [Releases](https://github.com/Ton107/depotwatch/releases) liegen fertige Pakete für macOS (`.dmg`), Windows (`.exe`) und Linux (`.AppImage`, `.deb`).
 Für Macs mit Apple-Chip (M1 und neuer) die Datei mit `arm64` nehmen, für ältere Intel-Macs die mit `x64`.
 
-> **macOS:** Die App ist nicht von Apple signiert. Beim ersten Start mit Rechtsklick → *Öffnen* bestätigen oder unter *Systemeinstellungen → Datenschutz & Sicherheit* erlauben.
+> **macOS:** Die App ist nicht von Apple notarisiert. Beim ersten Start meldet macOS, dass sie nicht überprüft werden kann. Dann *Systemeinstellungen → Datenschutz & Sicherheit* öffnen und unten bei Depotwatch auf **Dennoch öffnen** klicken. Das ist nur einmal nötig.
+>
+> Meldet macOS stattdessen, die App sei **beschädigt**, hilft dieser Befehl im Terminal:
+> ```
+> xattr -cr /Applications/Depotwatch.app && codesign --force --deep --sign - /Applications/Depotwatch.app
+> ```
 
 ### Aus dem Quellcode
 

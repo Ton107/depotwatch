@@ -23,7 +23,7 @@
 
 ## Install
 
-Download a build from [Releases](https://github.com/Ton107/depotwatch/releases), or run it from source (Node.js 20+):
+Download a build from [Releases](https://github.com/Ton107/depotwatch/releases) (Macs with Apple silicon: the `arm64` file). The app is not notarized: on first launch open *System Settings → Privacy & Security* and click **Open Anyway**. Or run it from source (Node.js 20+):
 
 ```bash
 git clone https://github.com/Ton107/depotwatch.git

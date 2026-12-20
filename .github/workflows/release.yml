@@ -2,9 +2,11 @@ name: Release
 
 # Runs when a release is published on GitHub (Releases → "Draft a new release").
 # Builds the apps for macOS, Windows and Linux and attaches them to that release.
+# Started by hand (Actions → Release → Run workflow) it only builds, as a test.
 on:
   release:
     types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -31,8 +33,14 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npx electron-builder ${{ matrix.target }} --publish never
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Check macOS signature
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          for app in dist/mac*/Depotwatch.app; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+            codesign -dv "$app" 2>&1 | grep -E "Signature=adhoc|Identifier="
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.os }}
@@ -46,6 +54,7 @@ jobs:
 
   upload:
     needs: build
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

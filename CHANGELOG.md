@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 – 2026-12-20
+
+- macOS: Die App ist jetzt ad-hoc signiert. Auf Macs mit Apple-Chip ließ sich 1.0.0 sonst nicht öffnen („beschädigt“), jetzt reicht einmal „Dennoch öffnen“ in den Datenschutz-Einstellungen.
+- Der Release-Workflow prüft die Signatur der Mac-Apps, bevor er sie veröffentlicht.
+
 ## 1.0.0 – 2026-12-20
 
 Erste Version.
