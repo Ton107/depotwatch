@@ -10,6 +10,8 @@ Depotwatch nutzt frei erreichbare Schnittstellen. Sie sind **nicht offiziell dok
 | Kursreaktion auf Quartalszahlen | Tagesschlusskurse von Yahoo Finance | beim Review |
 | Makrokalender | TradingView Economic Calendar, ersatzweise Forex Factory (nur laufende Woche) | einmal am Tag |
 | Schlagzeilen | Google News RSS | einmal am Tag oder auf Knopfdruck |
+| Schlagzeilen zu einem wichtigen Tag im Chart | Google News RSS, Suche auf diesen Tag begrenzt | nur auf Knopfdruck |
+| Makrodaten früherer Tage (Ursachen im Chart) | TradingView-Wirtschaftskalender | einmal je Ereignistag, danach gespeichert |
 | Logos | Google Favicon-Dienst | einmal pro Wertpapier |
 | Einordnung (optional) | Anthropic API mit deinem Key | beim Radar, beim Kalender und auf Knopfdruck beim Advocatus Diaboli |
 | Risikoklassen, Stresstest | Tagesschlusskurse des letzten Jahres von Yahoo Finance | einmal am Tag und nach Änderungen |

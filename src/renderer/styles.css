@@ -472,3 +472,44 @@ td.wl-name { min-width: 240px; max-width: 380px; white-space: normal; }
 .tgt-wrap { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 28px; align-items: center; }
 .tgt-donut .donut-v { font-size: 15px; }
 @media (max-width: 1100px) { .tgt-wrap { grid-template-columns: 1fr; } .tgt-donut { justify-self: center; } }
+
+/* ---- chart: compare, events, trades ---- */
+.compare-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 2px 0 10px; }
+.compare-row:empty { display: none; }
+.cmp-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 3px 10px 3px 8px; font: inherit; font-size: 12px; cursor: pointer; }
+.cmp-chip:hover { border-color: var(--mute); }
+.cmp-chip.on { border-color: var(--ink); font-weight: 600; }
+.cmp-chip i { width: 10px; height: 10px; border-radius: 3px; border: 2px solid; box-sizing: border-box; }
+.cmp-chip i.dash { border-style: dashed; border-radius: 2px; }
+.legend i.dash { background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 7px) !important; color: var(--accent); }
+.chart-toggles { display: flex; gap: 14px; }
+.chart-toggles label.check { font-size: 12px; color: var(--mute); }
+.chartbox .tip .tip-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
+.chartbox .tip.low { top: auto; bottom: 50px; white-space: normal; max-width: 340px; min-width: 220px; }
+.ev-badge { cursor: pointer; outline: none; }
+.ev-badge:focus-visible circle { stroke-width: 3; }
+.trade-mk { pointer-events: none; }
+.ev-list h3 { font-size: 13px; margin: 16px 0 6px; color: var(--mute); font-weight: 600; }
+.ev-list:empty { display: none; }
+.ev-row { border-top: 1px solid var(--line); }
+.ev-head { width: 100%; display: grid; grid-template-columns: 22px 110px 1fr auto; gap: 10px; align-items: center; padding: 8px 2px; background: none; border: 0; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.ev-head:hover { background: var(--hover, rgba(127,127,127,.06)); }
+.ev-num { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; border: 2px solid; box-sizing: border-box; }
+.ev-num.up { border-color: var(--up); }
+.ev-num.down { border-color: var(--down); }
+.ev-row.open .ev-num.up { background: var(--up); color: var(--panel); }
+.ev-row.open .ev-num.down { background: var(--down); color: var(--panel); }
+.ev-impact { font-variant-numeric: tabular-nums; font-size: 13px; white-space: nowrap; }
+.ev-detail { padding: 2px 4px 14px 34px; display: grid; gap: 10px; }
+.ev-causes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.ev-causes .tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--hover, rgba(127,127,127,.12)); color: var(--mute); font-weight: 600; }
+.ev-contrib { width: auto; min-width: 420px; }
+.ev-contrib th, .ev-contrib td { padding: 4px 10px 4px 0; }
+.ev-news ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
+.ev-summary { margin: 0 0 6px; font-size: 13px; }
+.ev-load { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+.chart-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 18px; margin-top: 8px; }
+.chart-toggles label.check { white-space: nowrap; }
+.ev-title { display: grid; gap: 1px; min-width: 0; }
+.ev-title .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -8,6 +8,11 @@ import { h, clear } from './dom.js';
  *   baseline: number | undefined,
  *   yFmt: v => string, tip: (i, pt) => [title, ...lines],
  *   markers: [{ t, type: 'BUY'|'SELL', label }],
+ *   events: [{ t, label, tone: 'up'|'down', tip: [lines] }]   numbered badges under the time axis
+ *   trades: [{ t, kind: 'new'|'buy'|'sell'|'exit'|'mixed', tip: [lines] }]   lane above the plot
+ *   onEvent: i => void,   click on an event badge
+ *   series[].label: direct label at the end of a line
+ *   tip lines may be strings or { text, color }
  *   xFmt: t => string,
  *   empty: 'text when there are no points'
  * })
@@ -35,7 +40,9 @@ export function lineChart(box) {
     empty.hidden = true;
     const W = box.clientWidth || 600;
     const H = box.clientHeight || 300;
-    const padL = 8, padR = 64, padT = 10, padB = 22;
+    const hasTrades = (cfg.trades || []).length > 0;
+    const hasEvents = (cfg.events || []).length > 0;
+    const padL = 8, padR = 64, padT = hasTrades ? 26 : 10, padB = hasEvents ? 46 : 22;
     const main = series[0].points;
     const t0 = main[0].t, t1 = main[main.length - 1].t;
     let lo = Infinity, hi = -Infinity;
@@ -80,6 +87,56 @@ export function lineChart(box) {
       svg.append(S('path', { d, 'stroke-dasharray': s.dash || '' }, { fill: 'none', stroke: s.color, strokeWidth: s.width || 2, strokeLinejoin: 'round', strokeLinecap: 'round' }));
     });
 
+    // direct labels at the line ends, pushed apart so they do not overlap
+    const ends = series.filter((s) => s.label).map((s) => {
+      const last = [...s.points].reverse().find((p) => Number.isFinite(p.v));
+      return last ? { s, x: X(s === series[0] ? n - 1 : idxOf(last.t)), y: Y(last.v) } : null;
+    }).filter(Boolean).sort((a, b) => a.y - b.y);
+    for (let k = 1; k < ends.length; k++) if (ends[k].y - ends[k - 1].y < 14) ends[k].y = ends[k - 1].y + 14;
+    for (const e of ends) {
+      const tx = S('text', { x: Math.max(padL + 40, e.x - 6), y: Math.min(H - padB - 4, Math.max(padT + 10, e.y - 7)), 'font-size': 11, 'text-anchor': 'end', 'paint-order': 'stroke', 'font-weight': 600 },
+        { fill: 'var(--ink)', stroke: 'var(--panel)', strokeWidth: 3, strokeLinejoin: 'round' });
+      tx.textContent = e.s.label;
+      svg.append(tx);
+    }
+
+    // own buys and sells in a lane above the plot
+    const tradeGeo = [];
+    for (const m of cfg.trades || []) {
+      if (m.t < t0 - 864e5 || m.t > t1 + 864e5) continue;
+      const x = X(idxOf(m.t)), y = 12;
+      let mk;
+      if (m.kind === 'new') mk = S('path', { d: `M${x},${y - 6} l6,10 h-12 z` }, { fill: 'var(--up)' });
+      else if (m.kind === 'exit') mk = S('path', { d: `M${x},${y + 6} l6,-10 h-12 z` }, { fill: 'var(--down)' });
+      else if (m.kind === 'sell') mk = S('path', { d: `M${x},${y + 5} l5,-8 h-10 z` }, { fill: 'none', stroke: 'var(--down)', strokeWidth: 1.5 });
+      else if (m.kind === 'mixed') mk = S('path', { d: `M${x},${y - 5} l5,5 l-5,5 l-5,-5 z` }, { fill: 'var(--mute)' });
+      else mk = S('circle', { cx: x, cy: y, r: 3 }, { fill: 'none', stroke: 'var(--up)', strokeWidth: 1.5 });
+      mk.classList.add('trade-mk');
+      svg.append(mk);
+      tradeGeo.push({ x, m, el: mk });
+    }
+
+    // key events: a faint line through the plot and a numbered badge under the time axis
+    const eventGeo = [];
+    let lastX = -Infinity;
+    (cfg.events || []).forEach((ev, k) => {
+      if (ev.t < t0 - 864e5 || ev.t > t1 + 864e5) return;
+      const xl = X(idxOf(ev.t));
+      const x = Math.max(xl, lastX + 20);
+      lastX = x;
+      const y = H - padB + 13;
+      svg.append(S('line', { x1: xl, x2: xl, y1: padT, y2: H - padB, 'stroke-dasharray': '2 3' }, { stroke: 'var(--mute)', strokeWidth: 1, opacity: 0.35 }));
+      const g = S('g', { class: 'ev-badge' + (ev.active ? ' on' : ''), tabindex: 0, role: 'button', 'aria-label': (ev.tip || [])[0] || ev.label });
+      g.append(S('circle', { cx: x, cy: y, r: 9 }, { fill: ev.active ? (ev.tone === 'up' ? 'var(--up)' : 'var(--down)') : 'var(--panel)', stroke: ev.tone === 'up' ? 'var(--up)' : 'var(--down)', strokeWidth: 2 }));
+      const tx = S('text', { x, y: y + 4, 'font-size': 11, 'text-anchor': 'middle', 'font-weight': 700 }, { fill: ev.active ? 'var(--panel)' : 'var(--ink)', pointerEvents: 'none' });
+      tx.textContent = ev.label;
+      g.append(tx);
+      g.addEventListener('click', () => cfg.onEvent && cfg.onEvent(k));
+      g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cfg.onEvent && cfg.onEvent(k); } });
+      svg.append(g);
+      eventGeo.push({ x, ev });
+    });
+
     // trade markers
     for (const m of cfg.markers || []) {
       if (m.t < t0 || m.t > t1 + 864e5) continue;
@@ -104,24 +161,44 @@ export function lineChart(box) {
     const vline = S('line', { y1: padT, y2: H - padB }, { stroke: 'var(--mute)', strokeWidth: 1, opacity: 0 });
     const dot = S('circle', { r: 4 }, { fill: series[0].color, opacity: 0 });
     svg.append(vline, dot);
-    geo = { X, Y, n, main, W, vline, dot, series, idxOf };
+    geo = { X, Y, n, main, W, H, padT, padB, padL, padR, vline, dot, series, idxOf, tradeGeo, eventGeo };
   }
 
+  const showTip = (lines, px, r, below) => {
+    clear(tip);
+    const line = (l) => (l && typeof l === 'object' ? h('div', null, l.color ? h('i', { class: 'tip-dot', style: { background: l.color } }) : null, l.text) : h('div', null, l));
+    tip.append(h('b', null, typeof lines[0] === 'object' ? lines[0].text : lines[0]), ...lines.slice(1).map(line));
+    tip.hidden = false;
+    tip.classList.toggle('low', Boolean(below));
+    const tw = tip.offsetWidth;
+    tip.style.left = Math.max(0, Math.min(r.width - tw, (px / geo.W) * r.width - tw / 2)) + 'px';
+  };
   svg.addEventListener('pointermove', (e) => {
     if (!geo) return;
     const r = svg.getBoundingClientRect();
     const x = ((e.clientX - r.left) / r.width) * geo.W;
-    const i = Math.max(0, Math.min(geo.n - 1, Math.round(((x - 8) / (geo.W - 72)) * (geo.n - 1))));
+    const y = ((e.clientY - r.top) / r.height) * geo.H;
+    svg.style.cursor = '';
+    // the lanes: own trades above, key events below
+    const lane = y < geo.padT ? geo.tradeGeo : y > geo.H - geo.padB + 2 ? geo.eventGeo : null;
+    if (lane && lane.length) {
+      let best = null;
+      for (const g of lane) if (!best || Math.abs(g.x - x) < Math.abs(best.x - x)) best = g;
+      if (best && Math.abs(best.x - x) <= 12) {
+        geo.vline.setAttribute('x1', best.x); geo.vline.setAttribute('x2', best.x); geo.vline.style.opacity = 0.35;
+        geo.dot.style.opacity = 0;
+        const item = best.m || best.ev;
+        if (best.ev) svg.style.cursor = 'pointer';
+        showTip(item.tip || [item.label || ''], best.x, r, lane === geo.eventGeo);
+        return;
+      }
+    }
+    const i = Math.max(0, Math.min(geo.n - 1, Math.round(((x - geo.padL) / (geo.W - geo.padL - geo.padR)) * (geo.n - 1))));
     const p = geo.main[i];
     const px = geo.X(i), py = geo.Y(p.v);
     geo.vline.setAttribute('x1', px); geo.vline.setAttribute('x2', px); geo.vline.style.opacity = 0.35;
     geo.dot.setAttribute('cx', px); geo.dot.setAttribute('cy', py); geo.dot.style.opacity = 1;
-    const lines = cfg.tip ? cfg.tip(i, p) : [String(p.v)];
-    clear(tip);
-    tip.append(h('b', null, lines[0]), ...lines.slice(1).map((l) => h('div', null, l)));
-    tip.hidden = false;
-    const tw = tip.offsetWidth;
-    tip.style.left = Math.max(0, Math.min(r.width - tw, (px / geo.W) * r.width - tw / 2)) + 'px';
+    showTip(cfg.tip ? cfg.tip(i, p) : [String(p.v)], px, r, false);
   });
   svg.addEventListener('pointerleave', () => {
     if (!geo) return;

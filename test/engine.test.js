@@ -215,3 +215,25 @@ test('engine: monthly returns leave new money out', async () => {
   assert.ok(Math.abs(compound - ((1 + last.twr) / (1 + first.twr) - 1)) < 1e-9);
   assert.ok(r.months.every((m) => Math.abs(m.pct) < 60), 'no month jumps because of a deposit');
 });
+
+test('engine: chart events, trade markers and comparison lines', async () => {
+  const { engine } = await loaded();
+  const c = await engine.portfolioChart('MAX');
+  assert.ok(c.trades.length >= 5);
+  assert.ok(c.trades.some((t) => t.kind === 'new'));
+  assert.ok(c.compare.some((x) => x.key === 'US67066G1040' && x.open));
+  const ev = await engine.chartEvents({ range: 'MAX' });
+  assert.ok(ev.events.length >= 1 && ev.events.length <= 8);
+  for (const e of ev.events) {
+    assert.ok(e.title && Array.isArray(e.causes));
+    assert.ok(Math.abs(e.gain - e.contrib.reduce((a, x) => a + x.gain, 0)) < 1e-6 || e.contrib.length === 4);
+  }
+  const ov = await engine.chartOverlay({ key: 'US67066G1040', range: 'MAX' });
+  assert.equal(ov.points[0].v, 0);
+  assert.ok(ov.sinceBuy);
+  assert.equal(ov.start, '2025-03-04');
+  const inst = await engine.chartEvents({ key: 'US67066G1040', range: '1Y' });
+  assert.ok(Array.isArray(inst.events));
+  const news = await engine.eventHeadlines({ day: '2026-06-01', keys: ['US67066G1040'] });
+  assert.ok(Array.isArray(news.headlines));
+});

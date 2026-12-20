@@ -38,7 +38,33 @@ const info = (s) => BY_SYMBOL[s] || { symbol: s, name: s, price: 50, cur: 'EUR',
 
 /** One market move per day that all stocks share, so beta and correlation look like real data. */
 const MARKET_VOL = 0.0153;
-const marketShock = (day) => (seeded('market:' + day)() - 0.5) * 2;
+const marketShock = (day) => (SPECIAL[day] !== undefined ? SPECIAL[day] / MARKET_VOL : (seeded('market:' + day)() - 0.5) * 2);
+
+/** Two memorable market days for the demo: a sell-off on an inflation release and a rally on a Fed decision. */
+const SPECIAL = (() => {
+  const pick = (dom, monthsAgo) => {
+    const d = new Date(); d.setUTCHours(0, 0, 0, 0); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - monthsAgo); d.setUTCDate(dom);
+    return new Date(weekday(d.getTime() + 13.5 * 3600e3)).toISOString().slice(0, 10);
+  };
+  return { [pick(15, 7)]: -0.034, [pick(30, 4)]: 0.026 };
+})();
+
+/** Day of the latest (made-up) quarterly results per stock, and the price jump that day. */
+const earnCode = (s) => String(s).split(':').pop().split('.')[0].split('-')[0];
+function fakeLastEarnings(code) {
+  const recent = /ALV|SHL/.test(code);
+  const days = recent ? 3 : 40 + Math.floor(seeded(code + ':last')() * 40);
+  const noon = new Date(); noon.setUTCHours(12, 0, 0, 0);
+  return Math.floor(weekday(noon.getTime() - days * 864e5, true) / 1000);
+}
+const EARN_STOCKS = /^(NVDA|GOOGL|ALV|SHL|SAP|AAPL|MSFT|ASML)$/;
+function earningsJump(symbol, day) {
+  const code = earnCode(symbol);
+  if (!EARN_STOCKS.test(code)) return 0;
+  if (new Date(fakeLastEarnings(code) * 1000).toISOString().slice(0, 10) !== day) return 0;
+  const r = seeded(code + ':jump')();
+  return (r < 0.5 ? -1 : 1) * (0.06 + r * 0.06);
+}
 
 /** Daily closes ending at the instrument's reference price today. */
 function dailySeries(symbol, fromDay) {
@@ -62,7 +88,7 @@ function dailySeries(symbol, fromDay) {
     const wd = new Date(days[i] + 'T00:00:00Z').getUTCDay();
     const common = wd === 0 || wd === 6 ? 0 : beta * MARKET_VOL * marketShock(days[i]);
     const own = Math.sqrt(Math.max(0, u.vol * u.vol - beta * beta * MARKET_VOL * MARKET_VOL));
-    const shock = common + (rnd() - 0.5) * 2 * own;
+    const shock = common + (rnd() - 0.5) * 2 * own + earningsJump(symbol, days[i]);
     p = p / (1 + drift + shock);
   }
   return out;
@@ -126,11 +152,21 @@ function macroEvents(fromMs, toMs) {
     ['JP', 'BoJ Interest Rate Decision', 1, 27, '0.75', '0.5', '%'],
     ['CN', 'GDP Growth Rate YoY', 1, 26, '4.6', '4.8', '%'],
   ];
-  const day0 = new Date(fromMs); day0.setUTCHours(13, 30, 0, 0);
-  return list.map(([country, title, importance, d, forecast, previous, unit], i) => ({
-    id: 'demo' + i, country, title, importance, forecast, previous, unit,
-    date: new Date(weekday(day0.getTime() + d * 864e5) + (country === 'EU' ? -45 * 60e3 : country === 'JP' ? -10 * 3600e3 : 0)).toISOString(),
-  })).filter((e) => Date.parse(e.date) <= toMs);
+  // every release comes once a month on "its" day of the month (moved off weekends), past ones with an actual value
+  const out = [];
+  const start = new Date(fromMs); start.setUTCHours(0, 0, 0, 0);
+  for (let t = start.getTime(); t <= toMs; t += 864e5) {
+    const dom = new Date(t).getUTCDate();
+    list.forEach(([country, title, importance, d, forecast, previous, unit], i) => {
+      if (d !== dom) return;
+      const ms = weekday(t + 13.5 * 3600e3) + (country === 'EU' ? -45 * 60e3 : country === 'JP' ? -10 * 3600e3 : 0);
+      if (ms < fromMs || ms > toMs) return;
+      const r = seeded(title + t)();
+      const actual = ms < Date.now() && forecast !== '' ? String(Math.round((Number(forecast) + (r - 0.5) * Math.abs(Number(forecast) || 1) * 0.2) * 100) / 100) : undefined;
+      out.push({ id: `demo${i}-${t}`, country, title, importance, forecast, previous, unit, actual, date: new Date(ms).toISOString() });
+    });
+  }
+  return out;
 }
 
 const { TV_DATES, TV_FIGURES } = require('../core/earnings');
@@ -140,7 +176,7 @@ function fakeEarnings(ticker, figures) {
   const r = seeded(ticker + ':earn');
   const recent = /ALV|SHL/.test(ticker);
   const next = Math.floor(weekday(Date.now() + Math.floor(recent ? 85 : 20 + r() * 60) * 864e5) / 1000);
-  const last = Math.floor(weekday(Date.now() - Math.floor(recent ? 3 : 40 + r() * 40) * 864e5, true) / 1000);
+  const last = fakeLastEarnings(earnCode(ticker));
   const eps = Math.round((0.6 + r() * 4) * 100) / 100;
   const est = Math.round(eps * (0.9 + r() * 0.16) * 100) / 100;
   const rev = Math.round((2 + r() * 40) * 1e9);
@@ -181,8 +217,15 @@ const HEADLINES = {
 };
 
 const news = {
-  async headlines(name) {
+  async headlines(name, opts = {}) {
     await sleep(2);
+    if (opts.day) {
+      const short = String(name).split(' ')[0];
+      return [
+        { title: `${short}: Anleger reagieren auf neue Zahlen und Ausblick - Finanzen.net`, url: 'https://example.com/news/day1', date: opts.day + 'T15:10:00Z', source: 'Finanzen.net' },
+        { title: `Märkte am ${opts.day}: Zinssorgen bestimmen den Handel - Handelsblatt`, url: 'https://example.com/news/day2', date: opts.day + 'T17:40:00Z', source: 'Handelsblatt' },
+      ];
+    }
     const key = Object.keys(HEADLINES).find((k) => String(name).toLowerCase().includes(k.toLowerCase().split(' (')[0]));
     const list = HEADLINES[key] || [];
     return list.map((title, i) => ({ title, url: 'https://example.com/news/' + encodeURIComponent(title.slice(0, 40)), date: new Date(Date.now() - (i + 1) * 9 * 3600e3).toISOString(), source: title.split(' - ').pop() }));

@@ -76,6 +76,10 @@ function merge(old, fresh, now = Date.now()) {
     if (!out.last || out.next > out.last) out.last = out.next;
     out.next = undefined;
   }
+  // remember past release dates (newest first) so the charts can tell earnings days later on
+  const past = new Set([...(old?.past || []), ...(fresh.past || [])]);
+  if (out.last) past.add(out.last);
+  out.past = [...past].filter((t) => Number.isFinite(t) && t <= now).sort((a, b) => b - a).slice(0, 16);
   out.at = now;
   return out;
 }

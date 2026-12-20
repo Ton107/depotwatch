@@ -1,12 +1,18 @@
 # Changelog
 
-## 1.1.1 – 2026-12-20
+## 1.2.0 – 2026-12-21
+
+### Neu
+
+- **Wichtige Ereignisse im Chart:** Unter der Zeitachse markiert Depotwatch die wenigen Tage, die dein Depot (oder eine einzelne Aktie) wirklich bewegt haben, mit Ursache und Wirkung: Quartalszahlen, wichtige Makrodaten wie Zinsentscheide und Inflation, breite Marktbewegungen oder ein einzelner Wert. Dazu siehst du, welche Positionen wie viel beigetragen haben, und auf Klick die Schlagzeilen vom Tag (mit Claude auch eine kurze Einordnung).
+- **Käufe und Verkäufe auf der Zeitachse:** Neue Positionen und komplette Verkäufe sind deutlich markiert, Nachkäufe und Teilverkäufe dezent.
+- **Einzelwerte vergleichen:** Im Depot-Chart lässt sich jede Position über die Depotrendite und den Index legen, jeweils ab ihrem ersten Kauf. Verkaufte Positionen gehen auch.
 
 ### Behoben
 
 - Der Depot-Chart im Modus „Wert“ hat neu investiertes Geld als Gewinn gezählt. Dadurch standen zum Beispiel auf 1 Jahr +200 %, obwohl nur nachgekauft wurde. Jetzt zeigt er den Gewinn ohne Einzahlungen und die Rendite auf das eingesetzte Geld. Im Modus „Rendite“ steht weiter die zeitgewichtete Rendite.
 
-### Neu
+### Außerdem neu
 
 - **Depot-Karte** in der Übersicht: jede Position als Kachel, Fläche nach Gewicht, Farbe nach Entwicklung (heute, 7 Tage, 30 Tage, seit Kauf).
 - **Kuchendiagramme** in der Analyse für Anlageklassen, Währungen und Länder, die Gewichtung wahlweise als Balken oder Kuchen.

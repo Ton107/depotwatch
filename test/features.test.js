@@ -328,3 +328,58 @@ test('behavior: disposition effect, sales afterwards, fees', () => {
   assert.equal(r.fees.smallBuys, 7);
   assert.ok(r.insights.some((i) => /unter 200 €/.test(i.text)));
 });
+
+// ---------------------------------------------------------------- key events
+const KE = require('../src/core/keyevents');
+
+test('keyevents: finds the big day, ignores own trades away from the close', () => {
+  // 80 calm days, one crash day for A (−10 %), and a buy of B far above its close
+  const days = [];
+  let t = Date.parse('2026-01-05T00:00:00Z');
+  while (days.length < 81) { const k = new Date(t).toISOString().slice(0, 10); if (![0, 6].includes(new Date(t).getUTCDay())) days.push(k); t += DAY; }
+  const wiggle = (i) => 1 + Math.sin(i * 1.3) * 0.004;
+  const pa = days.map((k, i) => [k, 100 * wiggle(i) * (i >= 60 ? 0.9 : 1)]);
+  const pb = days.map((k, i) => [k, 50 * wiggle(i + 7)]);
+  const txs = [
+    { id: '1', date: days[0] + 'T10:00:00Z', type: 'BUY', key: 'A', shares: 10, price: 100, amount: 1000, fee: 0 },
+    { id: '2', date: days[0] + 'T10:00:00Z', type: 'BUY', key: 'B', shares: 20, price: 50, amount: 1000, fee: 0 },
+    // bought at 80 while the close is 50: the depot "loses" on paper, but that is no market event
+    { id: '3', date: days[40] + 'T10:00:00Z', type: 'BUY', key: 'B', shares: 10, price: 80, amount: 800, fee: 0 },
+  ];
+  const { buildHistory } = require('../src/core/history');
+  const { points } = buildHistory({ transactions: txs, prices: { A: pa, B: pb }, to: days[days.length - 1] });
+  const r = KE.depotKeyEvents({ points, transactions: txs, prices: { A: pa, B: pb }, names: { A: 'Alpha', B: 'Beta' }, max: 3 });
+  assert.equal(r.events.length, 1, JSON.stringify(r.events.map((e) => e.day)));
+  const ev = r.events[0];
+  assert.equal(ev.day, days[60]);
+  assert.equal(ev.contrib[0].key, 'A');
+  close(ev.contrib[0].ret, 0.9 * wiggle(60) / wiggle(59) - 1, 1e-9);
+  close(ev.gain, ev.contrib.reduce((a, c) => a + c.gain, 0), 1e-6);
+  assert.ok(ev.ret < -0.04);
+
+  const sec = KE.securityKeyEvents(pa, { max: 3 });
+  assert.equal(sec.events.length, 1);
+  assert.equal(sec.events[0].day, days[60]);
+});
+
+test('keyevents: trade markers and macro ranking', () => {
+  const txs = [
+    { date: '2026-01-05T10:00:00Z', type: 'BUY', key: 'A', shares: 10, amount: 1000 },
+    { date: '2026-02-05T10:00:00Z', type: 'BUY', key: 'A', shares: 5, amount: 500 },
+    { date: '2026-03-05T10:00:00Z', type: 'SELL', key: 'A', shares: 5, amount: 600 },
+    { date: '2026-04-05T10:00:00Z', type: 'SELL', key: 'A', shares: 10, amount: 1300 },
+    { date: '2026-04-05T11:00:00Z', type: 'BUY', key: 'B', shares: 1, amount: 100 },
+  ];
+  const m = KE.tradeMarkers(txs, { A: 'Alpha', B: 'Beta' });
+  assert.deepEqual(m.map((x) => x.kind), ['new', 'buy', 'sell', 'mixed']);
+  assert.ok(m[3].items.find((x) => x.key === 'A').last);
+  assert.ok(m[3].items.find((x) => x.key === 'B').first);
+  assert.equal(KE.tradeMarkers(txs, {}, '2026-03-01').length, 2);
+
+  const ranked = KE.rankMacro([
+    { title: 'Ifo-Geschäftsklima', importance: 3 },
+    { title: 'Kerninflation', orig: 'Core Inflation Rate YoY', importance: 3 },
+    { title: 'Einzelhandel', importance: 2 },
+  ]);
+  assert.deepEqual(ranked.map((e) => e.title), ['Kerninflation', 'Ifo-Geschäftsklima']);
+});

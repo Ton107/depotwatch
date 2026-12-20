@@ -498,7 +498,7 @@ class Engine extends EventEmitter {
     const bSym = this.settings.benchmark?.symbol;
     if (bSym) { try { bench = await this.dailyInBase(bSym, from); } catch { bench = null; } }
     const h = buildHistory({ transactions: txs, prices, benchmark: bench, to: today });
-    this._hist = { day: today, txCount: this.txs.length, base: this.base, points: h.points, unpriced: [...new Set([...h.unpriced, ...missing])] };
+    this._hist = { day: today, txCount: this.txs.length, base: this.base, points: h.points, unpriced: [...new Set([...h.unpriced, ...missing])], prices, bench, txs };
     this.changed(); // benchmark comparison may now be available
     return this._hist;
   }
@@ -577,6 +577,8 @@ class Engine extends EventEmitter {
       points: pts.map((p) => ({ t: Date.parse(p.day + 'T12:00:00Z'), v: p.value, inv: p.invested, n: p.netIn, r: p.ret * 100, b: p.benchRet !== undefined ? p.benchRet * 100 : undefined })),
       baseline: pts[0]?.value,
       benchName: this.settings.benchmark?.name || this.settings.benchmark?.symbol,
+      trades: this.chartTrades(range),
+      compare: this.compareList(),
       unpriced: h.unpriced.map((k) => this.instruments[k]?.name || k),
       note: 'Echte Historie aus deinen Buchungen. Gewinn und Rendite ohne dein neu investiertes Geld; die Rendite ist zeitgewichtet.',
     };
@@ -914,7 +916,8 @@ Antworte ausschließlich mit JSON: {"notes":[{"i":0,"text":"..."}]}`;
   }
 
   resetAll() {
-    for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'cache-quotes', 'cache-daily', 'cache-radar', 'cache-calendar', 'memo', 'import-log', 'plans', 'cache-earnings', 'earnings-manual', 'cache-risk']) this.store.remove(n);
+    for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'cache-quotes', 'cache-daily', 'cache-radar', 'cache-calendar', 'memo', 'import-log', 'plans', 'cache-earnings', 'earnings-manual', 'cache-risk', 'cache-macro-history']) this.store.remove(n);
+    this.macroHist = {};
     this._hist = null;
     this.load();
   }
@@ -929,6 +932,7 @@ Object.assign(Engine.prototype,
   require('./features/earnings'),
   require('./features/risk'),
   require('./features/decisions'),
-  require('./features/reports'));
+  require('./features/reports'),
+  require('./features/events'));
 
 module.exports = { Engine, isIsin };
