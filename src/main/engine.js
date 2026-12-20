@@ -1,0 +1,885 @@
+'use strict';
+/**
+ * The engine owns all data and background work. It does not depend on Electron:
+ * main.js wires it to windows, the tray and notifications; tests and the demo can
+ * drive it with fake services.
+ */
+const { EventEmitter } = require('node:events');
+const { importCsv } = require('../core/importers');
+const { normalizeTx, mergeTransactions, isIsin } = require('../core/model');
+const { buildLedger } = require('../core/ledger');
+const { buildHistory, sliceReturns, benchmarkByPosition, downsample, dayKey } = require('../core/history');
+const { estimateYear } = require('../core/tax');
+const { chooseYahooSymbol, cryptoSymbol, tradingViewCandidates, isinRegion, guessDomain } = require('../core/symbols');
+const radarCore = require('../core/radar');
+const cal = require('../core/calendar');
+const { evaluateAlerts } = require('../core/alerts');
+const { toBase, fxPair, major } = require('../core/fx');
+const { toCsv } = require('../core/csv');
+const { DEFAULT_SETTINGS, mergeDeep } = require('./store');
+
+const VERSION = require('../../package.json').version;
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const localDay = (ms = Date.now()) => cal.localDay(ms);
+
+class Engine extends EventEmitter {
+  /**
+   * @param {object} deps
+   * @param {import('./store').Store} deps.store
+   * @param {object} deps.services   { yahoo, tradingview, news, claude, logos, pool }
+   * @param {object} deps.secrets    { getApiKey(): string|null }
+   * @param {(title:string, body:string, opts?:object)=>void} [deps.notify]
+   */
+  constructor({ store, services, secrets, notify }) {
+    super();
+    this.store = store;
+    this.svc = services;
+    this.secrets = secrets || { getApiKey: () => null };
+    this.notify = notify || (() => {});
+    this.status = {
+      quotes: { at: 0, ok: true, msg: '' },
+      radar: { running: false, msg: '' },
+      calendar: { running: false, msg: '' },
+      symbols: { running: false, msg: '' },
+    };
+    this.chartCache = new Map();
+    this.load();
+  }
+
+  // ------------------------------------------------------------------ data
+  load() {
+    const s = this.store;
+    this.settings = mergeDeep(DEFAULT_SETTINGS, s.get('settings', {}));
+    this.txs = s.get('transactions', []);
+    this.instruments = s.get('instruments', {});
+    this.theses = s.get('theses', {});
+    this.journal = s.get('journal', []);
+    this.alerts = s.get('alerts', []);
+    this.watchlist = s.get('watchlist', []);
+    this.quotes = s.get('cache-quotes', {});
+    this.daily = s.get('cache-daily', {});
+    this.radar = s.get('cache-radar', { date: null, tags: {}, list: {}, at: 0 });
+    this.calendar = s.get('cache-calendar', { fetched: null, events: [], diag: '', notes: {} });
+    this.logos = s.get('cache-logos', {});
+    this.memo = s.get('memo', { notified: {} });
+    this.importLog = s.get('import-log', null);
+    this.recompute();
+  }
+
+  save(name) {
+    const map = {
+      settings: this.settings, transactions: this.txs, instruments: this.instruments, theses: this.theses,
+      journal: this.journal, alerts: this.alerts, watchlist: this.watchlist, 'cache-quotes': this.quotes,
+      'cache-daily': this.daily, 'cache-radar': this.radar, 'cache-calendar': this.calendar,
+      'cache-logos': this.logos, memo: this.memo, 'import-log': this.importLog,
+    };
+    this.store.set(name, map[name]);
+  }
+
+  get base() { return this.settings.baseCurrency || 'EUR'; }
+
+  recompute() {
+    this.ledger = buildLedger(this.txs, { includeFees: this.settings.includeFees, account: this.settings.account || undefined });
+    let changed = false;
+    for (const p of this.ledger.positions) {
+      if (!this.instruments[p.key]) {
+        this.instruments[p.key] = {
+          key: p.key, isin: p.isin, name: p.name, assetClass: p.assetClass,
+          symbol: p.assetClass === 'DERIVATIVE' ? null : undefined, symbolSource: 'auto',
+          domain: guessDomain(p.name),
+        };
+        changed = true;
+      } else if (!this.instruments[p.key].name && p.name) {
+        this.instruments[p.key].name = p.name; changed = true;
+      }
+    }
+    if (changed) this.save('instruments');
+    this.chartCache.clear();
+    this.changed();
+  }
+
+  changed() {
+    if (this._emitTimer) return;
+    this._emitTimer = setTimeout(() => { this._emitTimer = null; this.emit('change'); }, 30);
+  }
+
+  // ------------------------------------------------------------------ helpers
+  rateOf(pair, prev = false) {
+    const q = this.quotes[pair];
+    if (!q) return undefined;
+    return prev ? (q.prevClose || q.price) : q.price;
+  }
+
+  quoteOfKey(key) {
+    const ins = this.instruments[key];
+    return ins?.symbol ? this.quotes[ins.symbol] : undefined;
+  }
+
+  neededSymbols() {
+    const syms = new Set();
+    for (const p of this.ledger.open) {
+      const s = this.instruments[p.key]?.symbol;
+      if (s) syms.add(s);
+    }
+    for (const w of this.watchlist) if (w.symbol) syms.add(w.symbol);
+    if (this.settings.benchmark?.symbol) syms.add(this.settings.benchmark.symbol);
+    return [...syms];
+  }
+
+  // ------------------------------------------------------------------ symbols
+  resolveSymbols(opts = {}) {
+    if (this._resolving) return this._resolving;
+    this._resolving = this._resolveSymbols(opts).finally(() => { this._resolving = null; });
+    return this._resolving;
+  }
+
+  async _resolveSymbols({ force = false } = {}) {
+    const todo = Object.values(this.instruments).filter((i) => i.symbol === undefined || (force && i.symbolSource !== 'manual' && i.assetClass !== 'DERIVATIVE'));
+    if (!todo.length) return;
+    this.status.symbols = { running: true, msg: '' };
+    this.changed();
+    let failed = 0;
+    let offline = 0;
+    for (const ins of todo) {
+      try {
+        if (ins.assetClass === 'CRYPTO') {
+          ins.symbol = cryptoSymbol(ins.key, this.base);
+        } else {
+          let results = ins.isin ? await this.svc.yahoo.search(ins.isin) : [];
+          if (!results.length && ins.name) results = await this.svc.yahoo.search(ins.name.replace(/\(.*?\)/g, ''));
+          ins.symbol = chooseYahooSymbol(results, { isin: ins.isin, assetClass: ins.assetClass }) || null;
+          if (!ins.symbol) failed++;
+        }
+        ins.symbolSource = 'auto';
+        ins.resolvedAt = Date.now();
+      } catch (e) {
+        offline++;
+        ins.symbol = undefined; // try again on the next refresh
+        ins.resolveError = String(e.message || e);
+      }
+    }
+    this.save('instruments');
+    const msgs = [];
+    if (failed) msgs.push(`${failed} Wertpapier${failed > 1 ? 'e' : ''} ohne passendes Kurssymbol gefunden. Du kannst ${failed > 1 ? 'sie' : 'es'} unter „Daten & Import“ zuordnen.`);
+    if (offline) msgs.push(`Für ${offline} Wertpapier${offline > 1 ? 'e' : ''} konnte das Kurssymbol nicht gesucht werden (keine Verbindung?). Neuer Versuch beim nächsten Aktualisieren.`);
+    this.status.symbols = { running: false, msg: msgs.join(' ') };
+    this.changed();
+  }
+
+  async setSymbol(key, symbol) {
+    const ins = this.instruments[key];
+    if (!ins) throw new Error('Unbekanntes Wertpapier');
+    ins.symbol = symbol ? String(symbol).trim().toUpperCase() : null;
+    ins.symbolSource = 'manual';
+    this.save('instruments');
+    this.chartCache.clear();
+    await this.refreshQuotes();
+  }
+
+  async setInstrument(key, patch) {
+    const ins = this.instruments[key];
+    if (!ins) throw new Error('Unbekanntes Wertpapier');
+    if (typeof patch.domain === 'string') {
+      ins.domain = patch.domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+      await this.ensureLogos();
+    }
+    if (typeof patch.displayName === 'string') ins.displayName = patch.displayName.trim().slice(0, 60);
+    this.save('instruments');
+    this.changed();
+  }
+
+  async searchSymbols(q) {
+    if (!q || q.length < 2) return [];
+    return this.svc.yahoo.search(q);
+  }
+
+  // ------------------------------------------------------------------ quotes
+  async refreshQuotes() {
+    // retry symbol lookups that failed for lack of a connection, at most every 10 minutes
+    if (Object.values(this.instruments).some((i) => i.symbol === undefined) && Date.now() - (this._lastResolve || 0) > 10 * 60e3) {
+      this._lastResolve = Date.now();
+      await this.resolveSymbols().catch(() => {});
+    }
+    const syms = this.neededSymbols();
+    // FX pairs for every quote currency we know of
+    const pairs = new Set();
+    for (const s of syms) { const p = fxPair(this.base, this.quotes[s]?.currency || 'EUR'); if (p) pairs.add(p); }
+    const all = [...syms, ...pairs];
+    if (!all.length) { this.status.quotes = { at: Date.now(), ok: true, msg: '' }; this.changed(); return; }
+    const res = await this.svc.pool(all.map((s) => () => this.svc.yahoo.chart(s, '1d', '5m')), 5);
+    let ok = 0;
+    const newPairs = new Set();
+    res.forEach((q, i) => {
+      if (!q) return;
+      ok++;
+      this.quotes[all[i]] = { ...q, points: downsample(q.points, 120).map((p) => [p[0], p[1]]), fetched: Date.now() };
+      const p = fxPair(this.base, q.currency);
+      if (p && !this.quotes[p]) newPairs.add(p);
+    });
+    if (newPairs.size) {
+      const fx = await this.svc.pool([...newPairs].map((s) => () => this.svc.yahoo.chart(s, '1d', '5m')), 4);
+      [...newPairs].forEach((s, i) => { if (fx[i]) this.quotes[s] = { ...fx[i], points: [], fetched: Date.now() }; });
+    }
+    this.status.quotes = {
+      at: Date.now(),
+      ok: ok > 0,
+      msg: ok === 0 ? 'Keine Kurse geladen. Prüfe die Internetverbindung.' : (ok < all.length ? `${all.length - ok} Kurse fehlen.` : ''),
+    };
+    this.save('cache-quotes');
+    this.checkAlerts();
+    this.checkDayMoves();
+    this.changed();
+  }
+
+  // ------------------------------------------------------------------ snapshot for the UI
+  positionRows() {
+    const base = this.base;
+    const rows = this.ledger.open.map((p) => {
+      const ins = this.instruments[p.key] || {};
+      const q = ins.symbol ? this.quotes[ins.symbol] : undefined;
+      const rateNow = (pair) => this.rateOf(pair);
+      const ratePrev = (pair) => this.rateOf(pair, true);
+      const price = q ? toBase(q.price, q.currency, base, rateNow) : undefined;
+      const prev = q ? toBase(q.prevClose, q.currency, base, ratePrev) : undefined;
+      const priced = Number.isFinite(price);
+      const value = priced ? p.shares * price : p.cost;
+      const dayAbs = priced && Number.isFinite(prev) ? p.shares * (price - prev) : 0;
+      const theses = this.theses[p.key];
+      return {
+        key: p.key, isin: p.isin, name: ins.displayName || p.name, assetClass: p.assetClass,
+        symbol: ins.symbol || null, symbolSource: ins.symbolSource, domain: ins.domain || '',
+        logo: ins.domain ? this.logos[ins.domain] || '' : '',
+        quoteCurrency: q?.currency || '', priceLocal: q?.price, prevLocal: q?.prevClose,
+        shares: p.shares, avgCost: p.avgCost, cost: p.cost, price, prev, value, priced,
+        dayAbs, dayPct: priced && prev ? (price / prev - 1) * 100 : 0,
+        unreal: value - p.cost, unrealPct: p.cost ? (value / p.cost - 1) * 100 : 0,
+        realized: p.realized, dividends: p.dividends, firstBuy: p.firstBuy,
+        holdingDays: p.firstBuy ? Math.floor((Date.now() - Date.parse(p.firstBuy)) / 864e5) : 0,
+        region: isinRegion(p.isin, p.assetClass),
+        lots: p.lots,
+        thesis: Boolean(theses && (theses.thesis || (theses.kill || []).length)),
+        reviewDue: Boolean(theses?.reviewDate && theses.reviewDate <= localDay()),
+        quoteTime: q?.time || 0,
+      };
+    });
+    const total = rows.reduce((a, r) => a + r.value, 0);
+    for (const r of rows) r.weight = total ? (r.value / total) * 100 : 0;
+    return rows.sort((a, b) => b.value - a.value);
+  }
+
+  snapshot() {
+    const base = this.base;
+    const positions = this.positionRows();
+    const yearNow = String(new Date().getFullYear());
+    const Y = this.ledger.years[yearNow] || {};
+    const value = positions.reduce((a, r) => a + r.value, 0);
+    const cost = positions.reduce((a, r) => a + r.cost, 0);
+    const dayAbs = positions.reduce((a, r) => a + r.dayAbs, 0);
+    const prevValue = value - dayAbs;
+    const unpriced = positions.filter((r) => !r.priced);
+
+    // benchmark comparison per position (needs daily history of the benchmark)
+    const bSeries = this.benchmarkSeries();
+    const bSym = this.settings.benchmark?.symbol;
+    const bench = bSeries ? benchmarkByPosition(this.ledger.open.filter((p) => this.instruments[p.key]?.symbol !== bSym), bSeries, Object.fromEntries(positions.filter((r) => r.priced).map((r) => [r.key, r.value]))) : {};
+
+    // radar / calendar decorations
+    const radarList = this.radar.list || {};
+    const nextEarn = {};
+    for (const e of cal.upcoming(this.calendar.events)) if (e.kind === 'earnings' && !nextEarn[e.key]) nextEarn[e.key] = e.day;
+    for (const r of positions) {
+      r.radar = radarList[r.key] ? { status: radarList[r.key].status, title: radarList[r.key].title } : null;
+      r.nextEarnings = nextEarn[r.key] || null;
+      r.bench = bench[r.key] || null;
+      r.overLimit = this.settings.concentrationLimit > 0 && r.weight > this.settings.concentrationLimit;
+      r.alerts = this.alerts.filter((a) => a.key === r.key && a.active).length;
+      delete r.lots;
+    }
+
+    const group = (fn) => {
+      const m = new Map();
+      for (const r of positions) m.set(fn(r), (m.get(fn(r)) || 0) + r.value);
+      return [...m.entries()].map(([label, v]) => ({ label, value: v, pct: value ? (v / value) * 100 : 0 })).sort((a, b) => b.value - a.value);
+    };
+    const CLASS = { STOCK: 'Aktien', FUND: 'ETFs & Fonds', CRYPTO: 'Krypto', DERIVATIVE: 'Derivate', BOND: 'Anleihen', OTHER: 'Sonstige' };
+
+    const warnings = [...this.ledger.warnings];
+    for (const r of positions) if (r.overLimit) warnings.push(`${r.name} macht ${r.weight.toLocaleString('de-DE', { maximumFractionDigits: 1 })} % des Depots aus (deine Grenze: ${this.settings.concentrationLimit} %).`);
+    if (unpriced.length) warnings.push(`Ohne aktuellen Kurs (zum Einstand bewertet): ${unpriced.map((r) => r.name).join(', ')}.`);
+    if (this.status.symbols.msg) warnings.push(this.status.symbols.msg);
+
+    const taxYears = {};
+    for (const [y, v] of Object.entries(this.ledger.years)) taxYears[y] = { ...v, estimate: estimateYear(v, this.settings.tax) };
+
+    const upcomingEvents = cal.upcoming(this.calendar.events).slice(0, 120).map((e) => ({ ...e, note: this.calendar.notes?.[e.id] || '' }));
+    const radarItems = positions.map((r) => ({ key: r.key, name: r.name, logo: r.logo, weight: r.weight, ...(radarList[r.key] || { status: 'offen', heads: [], title: '' }) }));
+    const counts = radarItems.reduce((m, x) => ((m[x.status] = (m[x.status] || 0) + 1), m), {});
+
+    return {
+      version: VERSION,
+      now: Date.now(),
+      today: localDay(),
+      base,
+      settings: this.settings,
+      hasApiKey: Boolean(this.secrets.getApiKey()),
+      status: this.status,
+      empty: this.txs.length === 0,
+      accounts: [...new Set(this.txs.map((t) => t.account))],
+      transactionsCount: this.txs.length,
+      importLog: this.importLog,
+      totals: {
+        value, cost, dayAbs, dayPct: prevValue ? (dayAbs / prevValue) * 100 : 0,
+        unreal: value - cost, unrealPct: cost ? (value / cost - 1) * 100 : 0,
+        cash: this.ledger.cash,
+        realizedYear: Y.realized || 0, dividendsYear: Y.dividends || 0, interestYear: Y.interest || 0,
+        realizedAll: this.ledger.totals.realized, dividendsAll: this.ledger.totals.dividends,
+        positions: positions.length, unpriced: unpriced.length,
+        benchDiff: Object.values(bench).reduce((a, b) => a + b.diff, 0),
+        benchCovered: Object.keys(bench).length,
+      },
+      positions,
+      closed: this.ledger.closed.map((p) => ({ key: p.key, name: this.instruments[p.key]?.displayName || p.name, assetClass: p.assetClass, realized: p.realized, dividends: p.dividends, lastActivity: p.lastActivity, invested: p.invested })).sort((a, b) => (b.lastActivity || '').localeCompare(a.lastActivity || '')),
+      allocation: {
+        byClass: group((r) => CLASS[r.assetClass] || 'Sonstige'),
+        byCurrency: group((r) => major(r.quoteCurrency || base).cur || base),
+        byRegion: group((r) => r.region),
+      },
+      warnings,
+      radar: { date: this.radar.date, at: this.radar.at, usedClaude: this.radar.usedClaude, items: radarItems, counts, running: this.status.radar.running, msg: this.status.radar.msg },
+      calendar: { fetched: this.calendar.fetched, diag: this.calendar.diag, events: upcomingEvents, next: cal.nextImportant(upcomingEvents), running: this.status.calendar.running, msg: this.status.calendar.msg },
+      theses: this.theses,
+      journal: this.journal.slice().sort((a, b) => b.date.localeCompare(a.date)),
+      alerts: this.alerts,
+      watchlist: this.watchlistRows(),
+      tax: taxYears,
+      instruments: Object.values(this.instruments).map((i) => ({ key: i.key, isin: i.isin, name: i.displayName || i.name, assetClass: i.assetClass, symbol: i.symbol ?? null, symbolSource: i.symbolSource, domain: i.domain || '', logo: i.domain ? this.logos[i.domain] || '' : '', open: this.ledger.open.some((p) => p.key === i.key) })),
+    };
+  }
+
+  // ------------------------------------------------------------------ import & transactions
+  importText(fileName, text) {
+    const res = importCsv(text);
+    const merged = mergeTransactions(this.txs, res.transactions);
+    this.txs = merged.all;
+    this.save('transactions');
+    this.importLog = { at: new Date().toISOString(), file: String(fileName || '').split(/[\\/]/).pop(), format: res.format, added: merged.added, skipped: merged.skipped, warnings: res.warnings.slice(0, 30) };
+    this.save('import-log');
+    this.recompute();
+    this.afterDataChange();
+    return this.importLog;
+  }
+
+  addTransaction(raw) {
+    const tx = normalizeTx({ ...raw, source: 'manual', id: '' });
+    tx.id = 'm-' + uid();
+    this.txs = mergeTransactions(this.txs, [tx]).all;
+    this.save('transactions');
+    this.recompute();
+    this.afterDataChange();
+    return tx;
+  }
+
+  deleteTransaction(id) {
+    this.txs = this.txs.filter((t) => t.id !== id);
+    this.save('transactions');
+    this.recompute();
+  }
+
+  listTransactions({ key, type, limit = 2000 } = {}) {
+    return this.txs.filter((t) => (!key || t.key === key) && (!type || t.type === type))
+      .slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, limit)
+      .map((t) => ({ ...t, instrument: t.key ? (this.instruments[t.key]?.displayName || t.name || t.key) : '' }));
+  }
+
+  afterDataChange() {
+    // fire and forget: resolve new symbols, load quotes and logos
+    (async () => {
+      await this.resolveSymbols();
+      await this.refreshQuotes();
+      await this.ensureLogos();
+    })().catch(() => {});
+  }
+
+  // ------------------------------------------------------------------ logos
+  async ensureLogos() {
+    const domains = [...new Set(Object.values(this.instruments).map((i) => i.domain).filter(Boolean))].filter((d) => this.logos[d] === undefined);
+    if (!domains.length) return;
+    const res = await this.svc.pool(domains.map((d) => () => this.svc.logos.logo(d)), 4);
+    domains.forEach((d, i) => { this.logos[d] = res[i] || ''; });
+    this.save('cache-logos');
+    this.changed();
+  }
+
+  // ------------------------------------------------------------------ history & charts
+  async ensureDaily(symbol, fromDay) {
+    const c = this.daily[symbol];
+    const today = localDay();
+    if (c && c.from <= fromDay && c.fetched === today) return c;
+    const res = await this.svc.yahoo.daily(symbol, fromDay);
+    this.daily[symbol] = { from: fromDay, fetched: today, currency: res.currency, series: res.series };
+    this.save('cache-daily');
+    return this.daily[symbol];
+  }
+
+  /** daily series converted to the base currency */
+  async dailyInBase(symbol, fromDay) {
+    const d = await this.ensureDaily(symbol, fromDay);
+    const pair = fxPair(this.base, d.currency);
+    const { div } = major(d.currency);
+    if (!pair) return d.series.map(([k, v]) => [k, v / div]);
+    const fx = await this.ensureDaily(pair, fromDay);
+    const m = new Map(fx.series);
+    let last = fx.series[0]?.[1];
+    return d.series.map(([k, v]) => { if (m.has(k)) last = m.get(k); return [k, last ? v / div / last : undefined]; }).filter((x) => Number.isFinite(x[1]));
+  }
+
+  benchmarkSeries() {
+    const s = this.settings.benchmark?.symbol;
+    const c = s && this.daily[s];
+    if (!c) return null;
+    const pair = fxPair(this.base, c.currency);
+    if (!pair) return c.series;
+    const fx = this.daily[pair];
+    if (!fx) return null;
+    const m = new Map(fx.series);
+    let last = fx.series[0]?.[1];
+    return c.series.map(([k, v]) => { if (m.has(k)) last = m.get(k); return [k, last ? v / last : undefined]; }).filter((x) => Number.isFinite(x[1]));
+  }
+
+  async portfolioHistory() {
+    const today = localDay();
+    if (this._hist && this._hist.day === today && this._hist.txCount === this.txs.length && this._hist.base === this.base) return this._hist;
+    const txs = this.ledger ? this.txs.filter((t) => !this.settings.account || t.account === this.settings.account) : this.txs;
+    const from = (this.ledger.firstDate || new Date().toISOString()).slice(0, 10);
+    const keys = [...new Set(txs.filter((t) => ['BUY', 'SELL', 'TRANSFER_IN', 'TRANSFER_OUT'].includes(t.type)).map((t) => t.key))];
+    const prices = {};
+    const missing = [];
+    await this.svc.pool(keys.map((k) => async () => {
+      const sym = this.instruments[k]?.symbol;
+      if (!sym) { missing.push(k); return; }
+      const first = txs.find((t) => t.key === k)?.date.slice(0, 10) || from;
+      try { prices[k] = await this.dailyInBase(sym, first); } catch { missing.push(k); }
+    }), 4);
+    let bench = null;
+    const bSym = this.settings.benchmark?.symbol;
+    if (bSym) { try { bench = await this.dailyInBase(bSym, from); } catch { bench = null; } }
+    const h = buildHistory({ transactions: txs, prices, benchmark: bench, to: today });
+    this._hist = { day: today, txCount: this.txs.length, base: this.base, points: h.points, unpriced: [...new Set([...h.unpriced, ...missing])] };
+    this.changed(); // benchmark comparison may now be available
+    return this._hist;
+  }
+
+  rangeStart(range) {
+    const d = new Date();
+    const map = { '1M': 30, '3M': 91, '6M': 182, '1Y': 365, '3Y': 1095, '5Y': 1826 };
+    if (range === 'YTD') return `${d.getFullYear()}-01-01`;
+    if (range === 'MAX') return '0000-01-01';
+    return dayKey(Date.now() - (map[range] || 30) * 864e5);
+  }
+
+  /**
+   * @param {{key:string, range:string}} p  key "portfolio" or an instrument key
+   */
+  async chart({ key = 'portfolio', range = '1D' }) {
+    const ck = `${key}|${range}|${this.base}`;
+    const hit = this.chartCache.get(ck);
+    if (hit && Date.now() - hit.at < (range === '1D' ? 60e3 : range === '1W' ? 10 * 60e3 : 30 * 60e3)) return hit.data;
+    let data;
+    if (range === '1D' || range === '1W') data = await this.intradayChart(key, range);
+    else data = key === 'portfolio' ? await this.portfolioChart(range) : await this.instrumentChart(key, range);
+    this.chartCache.set(ck, { at: Date.now(), data });
+    return data;
+  }
+
+  async intradayChart(key, range) {
+    const [yr, iv] = range === '1D' ? ['1d', '5m'] : ['5d', '30m'];
+    const keys = key === 'portfolio' ? this.ledger.open.map((p) => p.key) : [key];
+    const series = await this.svc.pool(keys.map((k) => async () => {
+      const sym = this.instruments[k]?.symbol;
+      if (!sym) return null;
+      const q = range === '1D' && this.quotes[sym]?.points?.length > 3 ? this.quotes[sym] : await this.svc.yahoo.chart(sym, yr, iv);
+      const fx = fxPair(this.base, q.currency);
+      const rate = fx ? this.rateOf(fx) : 1;
+      const prevRate = fx ? this.rateOf(fx, true) : 1;
+      const { div } = major(q.currency);
+      if (!rate) return null;
+      const shares = key === 'portfolio' ? this.ledger.open.find((p) => p.key === k).shares : 1;
+      return { k, shares, pts: q.points.map(([t, v]) => [t, (v / div / rate) * shares]), base: (q.prevClose / div / (range === '1D' ? prevRate : rate)) * shares, local: q.points.map(([t, v]) => [t, v]), localBase: q.prevClose, currency: q.currency };
+    }), 4);
+    const ok = series.filter(Boolean);
+    if (!ok.length) return { kind: 'value', points: [], baseline: 0 };
+    if (key !== 'portfolio') {
+      const s = ok[0];
+      const pts = range === '1D' ? s.local : s.local;
+      const baseline = range === '1D' ? s.localBase : pts[0]?.[1];
+      return { kind: 'price', currency: s.currency, points: pts.map(([t, v]) => ({ t, v })), baseline, markers: this.markers(key, pts[0]?.[0]) };
+    }
+    // combine: union of timestamps rounded to the interval, carry each series forward
+    const step = range === '1D' ? 300e3 : 1800e3;
+    const times = [...new Set(ok.flatMap((s) => s.pts.map((p) => Math.floor(p[0] / step) * step)))].sort((a, b) => a - b);
+    const idx = ok.map(() => 0);
+    const last = ok.map((s) => (range === '1D' ? s.base : s.pts[0]?.[1]));
+    const points = times.map((t) => {
+      let v = 0;
+      ok.forEach((s, i) => {
+        while (idx[i] < s.pts.length && Math.floor(s.pts[idx[i]][0] / step) * step <= t) { last[i] = s.pts[idx[i]][1]; idx[i]++; }
+        v += last[i] || 0;
+      });
+      return { t, v };
+    });
+    const baseline = range === '1D' ? ok.reduce((a, s) => a + s.base, 0) : points[0]?.v;
+    return { kind: 'value', currency: this.base, points, baseline, note: 'Mit den heutigen Stückzahlen' };
+  }
+
+  async portfolioChart(range) {
+    const h = await this.portfolioHistory();
+    const from = this.rangeStart(range);
+    const slice = h.points.filter((p) => p.day >= from && p.value > 0);
+    const rets = sliceReturns(slice);
+    const pts = downsample(rets, 500);
+    return {
+      kind: 'history',
+      currency: this.base,
+      points: pts.map((p) => ({ t: Date.parse(p.day + 'T12:00:00Z'), v: p.value, inv: p.invested, r: p.ret * 100, b: p.benchRet !== undefined ? p.benchRet * 100 : undefined })),
+      baseline: pts[0]?.value,
+      benchName: this.settings.benchmark?.name || this.settings.benchmark?.symbol,
+      unpriced: h.unpriced.map((k) => this.instruments[k]?.name || k),
+      note: 'Echte Historie aus deinen Buchungen. Rendite zeitgewichtet, Ein- und Auszahlungen verzerren sie nicht.',
+    };
+  }
+
+  async instrumentChart(key, range) {
+    const sym = this.instruments[key]?.symbol;
+    if (!sym) return { kind: 'price', points: [] };
+    let from = this.rangeStart(range);
+    if (range === 'MAX') {
+      const first = this.txs.find((t) => t.key === key)?.date.slice(0, 10);
+      const five = this.rangeStart('5Y');
+      from = first && first < five ? first : five;
+    }
+    const d = await this.ensureDaily(sym, from);
+    const pts = d.series.filter(([k]) => k >= from);
+    const out = downsample(pts, 500).map(([k, v]) => ({ t: Date.parse(k + 'T12:00:00Z'), v }));
+    return { kind: 'price', currency: d.currency, points: out, baseline: out[0]?.v, markers: this.markers(key, out[0]?.t) };
+  }
+
+  markers(key, fromMs = 0) {
+    return this.txs.filter((t) => t.key === key && (t.type === 'BUY' || t.type === 'SELL') && Date.parse(t.date) >= fromMs)
+      .map((t) => ({ t: Date.parse(t.date), type: t.type, label: `${t.type === 'BUY' ? 'Kauf' : 'Verkauf'} ${fmtNum(t.shares)} × ${fmtNum(t.price)}` }));
+  }
+
+  // ------------------------------------------------------------------ radar
+  async runRadar({ force = false } = {}) {
+    if (this.status.radar.running) return;
+    const open = this.ledger.open;
+    if (!open.length) return;
+    this.status.radar = { running: true, msg: 'Lade Schlagzeilen …' };
+    this.changed();
+    try {
+      const lang = this.settings.radar.newsLang || 'de';
+      const heads = await this.svc.pool(open.map((p) => () => this.svc.news.headlines(this.instruments[p.key]?.displayName || p.name, { assetClass: p.assetClass, lang })), 4);
+      if (heads.every((h) => !h || !h.length)) throw new Error('Keine Schlagzeilen geladen. Prüfe die Internetverbindung.');
+      const tags = { ...(this.radar.tags || {}) };
+      const todo = [];
+      open.forEach((p, i) => (heads[i] || []).forEach((h) => {
+        const k = radarCore.headlineKey(h.title);
+        if (!tags[k] || force) todo.push({ k, title: h.title, instrument: this.instruments[p.key]?.displayName || p.name });
+      }));
+      const apiKey = this.secrets.getApiKey();
+      let usedClaude = false;
+      if (todo.length && apiKey && this.settings.radar.useClaude !== false) {
+        this.status.radar.msg = `Claude ordnet ${todo.length} neue Schlagzeilen ein …`;
+        this.changed();
+        for (let i = 0; i < todo.length; i += 40) {
+          const batch = todo.slice(i, i + 40).map((t, j) => ({ ...t, id: 'A' + (i + j + 1) }));
+          const text = await this.svc.claude.complete({ apiKey, model: this.settings.claude.model, prompt: radarCore.buildTagPrompt(batch, lang) });
+          const parsed = radarCore.parseTagAnswer(text, batch.map((b) => b.id));
+          for (const b of batch) if (parsed[b.id]) tags[b.k] = parsed[b.id];
+        }
+        usedClaude = true;
+      }
+      for (const t of todo) if (!tags[t.k] || force) tags[t.k] = radarCore.keywordTag(t.title, t.instrument);
+      const before = this.radar.list || {};
+      const list = {};
+      open.forEach((p, i) => { list[p.key] = radarCore.classify(heads[i] || [], tags); });
+      const keep = new Set(heads.flat().filter(Boolean).map((h) => radarCore.headlineKey(h.title)));
+      this.radar = { date: localDay(), at: Date.now(), usedClaude: usedClaude || this.radar.usedClaude, tags: Object.fromEntries(Object.entries(tags).filter(([k]) => keep.has(k))), list };
+      this.save('cache-radar');
+      const newly = open.filter((p) => list[p.key].status === 'betroffen' && before[p.key]?.status !== 'betroffen');
+      if (newly.length && this.settings.notifications.radar) {
+        this.notify('Radar: neu bewerten', newly.map((p) => `${this.instruments[p.key]?.displayName || p.name}: ${list[p.key].title}`).join('\n').slice(0, 300), { view: 'radar' });
+      }
+      this.status.radar = { running: false, msg: todo.length ? '' : 'Keine neuen Schlagzeilen, Einstufung unverändert.' };
+    } catch (e) {
+      this.status.radar = { running: false, msg: 'Radar fehlgeschlagen: ' + (e.message || e) };
+    }
+    this.changed();
+  }
+
+  // ------------------------------------------------------------------ calendar
+  async runCalendar() {
+    if (this.status.calendar.running) return;
+    this.status.calendar = { running: true, msg: 'Lade Termine …' };
+    this.changed();
+    const diag = [];
+    try {
+      const now = Date.now();
+      const from = new Date(); from.setHours(0, 0, 0, 0);
+      let macro = [];
+      try {
+        const raw = await this.svc.tradingview.economicCalendar(from.getTime(), from.getTime() + 31 * 864e5, this.settings.calendar.countries);
+        macro = cal.fromTradingView(raw, { countries: this.settings.calendar.countries });
+        diag.push(`TradingView: ${macro.length} Makro-Termine`);
+      } catch (e) { diag.push(`TradingView nicht erreichbar (${e.message})`); }
+      if (!macro.length && this.svc.forexfactory) {
+        try { macro = cal.fromForexFactory(await this.svc.forexfactory()); diag.push(`Forex Factory: ${macro.length}`); } catch (e) { diag.push(`Forex Factory nicht erreichbar (${e.message})`); }
+      }
+      macro = macro.filter((e) => e.ts >= now - 3600e3);
+
+      // earnings of open stock positions
+      const stocks = this.ledger.open.filter((p) => p.assetClass === 'STOCK' && this.instruments[p.key]?.symbol);
+      const found = {};
+      const tvMap = {};
+      for (const p of stocks) for (const c of tradingViewCandidates(this.instruments[p.key].symbol)) tvMap[c] = p.key;
+      let tvN = 0, yN = 0;
+      try {
+        const res = await this.svc.tradingview.nextEarnings(Object.keys(tvMap));
+        for (const [s, ms] of Object.entries(res)) if (tvMap[s] && !found[tvMap[s]]) { found[tvMap[s]] = ms; tvN++; }
+      } catch (e) { diag.push(`TradingView-Quartalszahlen nicht erreichbar (${e.message})`); }
+      const missing = stocks.filter((p) => !found[p.key]);
+      if (missing.length) {
+        const r = await this.svc.pool(missing.map((p) => () => this.svc.yahoo.nextEarnings(this.instruments[p.key].symbol)), 3);
+        missing.forEach((p, i) => { if (r[i]) { found[p.key] = r[i]; yN++; } });
+      }
+      const maxDay = localDay(now + (this.settings.calendar.earningsDays || 100) * 864e5);
+      const earnings = Object.entries(found).map(([k, ms]) => cal.earningsEntry(k, this.instruments[k]?.displayName || this.ledger.open.find((p) => p.key === k)?.name || k, ms))
+        .filter((e) => e.day >= localDay(now) && e.day <= maxDay);
+      diag.push(`Quartalszahlen: ${Object.keys(found).length} von ${stocks.length} Aktien gefunden${tvN || yN ? ` (${[tvN && `${tvN} TradingView`, yN && `${yN} Yahoo`].filter(Boolean).join(', ')})` : ''}`);
+
+      const events = [...macro, ...earnings].sort((a, b) => a.ts - b.ts);
+      const notes = { ...(this.calendar.notes || {}) };
+      const apiKey = this.secrets.getApiKey();
+      if (apiKey && this.settings.calendar.useClaude !== false) {
+        const todo = events.filter((e) => !notes[e.id]).slice(0, 45);
+        if (todo.length) {
+          this.status.calendar.msg = 'Claude schreibt Notizen zu den Terminen …';
+          this.changed();
+          try {
+            const holdings = this.ledger.open.map((p) => this.instruments[p.key]?.displayName || p.name).join(', ');
+            const prompt = `Du bist Makro-Stratege. Schreibe zu jedem Termin 1 bis 2 nüchterne Sätze auf Deutsch: über welchen Kanal er auf Märkte wirkt (Zinsen, Dollar, Yen, Öl, Risikoappetit) und welche dieser Depotwerte am stärksten betroffen wären: ${holdings}.
+Fokus des Anlegers: ${this.settings.calendar.focus || 'keiner'}. Keine Empfehlungen, keine erfundenen Zahlen.
+${todo.map((e, i) => `[${i}] ${e.day} ${e.time || ''} ${e.region} · ${e.title}${e.forecast ? ' · Prognose ' + e.forecast : ''}${e.previous ? ' · zuvor ' + e.previous : ''}`).join('\n')}
+
+Antworte ausschließlich mit JSON: {"notes":[{"i":0,"text":"..."}]}`;
+            const text = await this.svc.claude.complete({ apiKey, model: this.settings.claude.model, prompt, maxTokens: 6000 });
+            const j = radarCore.extractJson(text);
+            for (const n of Array.isArray(j.notes) ? j.notes : []) { const e = todo[Number(n?.i)]; if (e && typeof n.text === 'string') notes[e.id] = n.text.slice(0, 500); }
+          } catch (e) { diag.push(`Notizen von Claude fehlgeschlagen (${e.message})`); }
+        }
+      }
+      const keepIds = new Set(events.map((e) => e.id));
+      this.calendar = { fetched: localDay(), at: Date.now(), events, diag: diag.join(' · '), notes: Object.fromEntries(Object.entries(notes).filter(([k]) => keepIds.has(k))) };
+      this.save('cache-calendar');
+      this.status.calendar = { running: false, msg: events.length ? '' : 'Keine Termine gefunden. ' + diag.join(' · ') };
+    } catch (e) {
+      this.status.calendar = { running: false, msg: 'Kalender fehlgeschlagen: ' + (e.message || e) };
+      this.calendar.diag = diag.join(' · ');
+    }
+    this.changed();
+  }
+
+  calendarIcs({ onlyImportant = false } = {}) {
+    const events = cal.upcoming(this.calendar.events).filter((e) => !onlyImportant || e.importance >= 3 || e.kind === 'earnings')
+      .map((e) => ({ ...e, note: this.calendar.notes?.[e.id] || '' }));
+    return cal.toIcs(events);
+  }
+
+  // ------------------------------------------------------------------ alerts & notifications
+  checkAlerts() {
+    const quotesByKey = {};
+    for (const a of this.alerts) {
+      const q = this.quoteOfKey(a.key) || this.quotes[a.symbol];
+      if (q) quotesByKey[a.key] = { price: q.price, currency: q.currency, dayPct: q.prevClose ? (q.price / q.prevClose - 1) * 100 : NaN };
+    }
+    const rows = Object.fromEntries(this.positionRows().map((r) => [r.key, r]));
+    const { alerts, fired } = evaluateAlerts(this.alerts, quotesByKey, rows, localDay());
+    if (fired.length) {
+      this.alerts = alerts;
+      this.save('alerts');
+      if (this.settings.notifications.alerts) for (const f of fired) this.notify('Kursalarm', (f.text + (f.note ? `\n${f.note}` : '')).slice(0, 300), { view: 'position', key: f.key });
+    }
+  }
+
+  checkDayMoves() {
+    const lim = Number(this.settings.notifications.dayMovePct) || 0;
+    if (!lim) return;
+    const today = localDay();
+    const memo = this.memo.notified.move?.day === today ? this.memo.notified.move : { day: today, keys: [] };
+    const hits = this.positionRows().filter((r) => r.priced && Math.abs(r.dayPct) >= lim && !memo.keys.includes(r.key));
+    if (!hits.length) return;
+    memo.keys.push(...hits.map((r) => r.key));
+    this.memo.notified.move = memo;
+    this.save('memo');
+    this.notify('Starke Tagesbewegung', hits.map((r) => `${r.name} ${r.dayPct > 0 ? '+' : ''}${r.dayPct.toFixed(1)} %`).join(' · ').slice(0, 300), { view: 'overview' });
+  }
+
+  morningBriefing() {
+    if (!this.settings.notifications.calendarDay) return;
+    const today = localDay();
+    if (this.memo.notified.calendarDay === today) return;
+    const events = cal.upcoming(this.calendar.events).filter((e) => e.day === today && (e.importance >= 3 || e.kind === 'earnings'));
+    this.memo.notified.calendarDay = today;
+    this.save('memo');
+    if (events.length) this.notify('Heute wichtig', events.map((e) => `${e.time ? e.time + ' ' : ''}${e.title}`).join(' · ').slice(0, 300), { view: 'calendar' });
+  }
+
+  saveAlert(a) {
+    const value = Number(a.value);
+    if (!['above', 'below', 'move', 'gainLoss'].includes(a.kind) || !Number.isFinite(value)) throw new Error('Ungültiger Alarm');
+    const ins = this.instruments[a.key] || {};
+    const item = { id: a.id || uid(), key: a.key, name: ins.displayName || ins.name || a.key, kind: a.kind, value, note: String(a.note || '').slice(0, 200), active: a.active !== false, createdAt: a.createdAt || new Date().toISOString() };
+    const i = this.alerts.findIndex((x) => x.id === item.id);
+    if (i > -1) this.alerts[i] = { ...this.alerts[i], ...item }; else this.alerts.push(item);
+    this.save('alerts');
+    this.changed();
+    return item;
+  }
+
+  deleteAlert(id) { this.alerts = this.alerts.filter((a) => a.id !== id); this.save('alerts'); this.changed(); }
+
+  // ------------------------------------------------------------------ thesis & journal
+  saveThesis(key, t) {
+    this.theses[key] = {
+      thesis: String(t.thesis || '').slice(0, 4000),
+      kill: (Array.isArray(t.kill) ? t.kill : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 12),
+      horizon: String(t.horizon || '').slice(0, 40),
+      reviewDate: /^\d{4}-\d{2}-\d{2}$/.test(t.reviewDate || '') ? t.reviewDate : '',
+      conviction: Math.max(1, Math.min(5, Number(t.conviction) || 3)),
+      updatedAt: new Date().toISOString(),
+    };
+    this.save('theses');
+    this.changed();
+  }
+
+  addJournal(e) {
+    const item = { id: uid(), key: e.key || '', date: e.date && /^\d{4}-\d{2}-\d{2}/.test(e.date) ? e.date : new Date().toISOString(), kind: ['note', 'review', 'decision'].includes(e.kind) ? e.kind : 'note', text: String(e.text || '').trim().slice(0, 4000) };
+    if (!item.text) throw new Error('Leerer Eintrag');
+    this.journal.push(item);
+    this.save('journal');
+    this.changed();
+    return item;
+  }
+
+  deleteJournal(id) { this.journal = this.journal.filter((j) => j.id !== id); this.save('journal'); this.changed(); }
+
+  // ------------------------------------------------------------------ watchlist
+  watchlistRows() {
+    return this.watchlist.map((w) => {
+      const q = w.symbol ? this.quotes[w.symbol] : undefined;
+      const price = q?.price;
+      return { ...w, price, currency: q?.currency || w.currency, dayPct: q?.prevClose ? (q.price / q.prevClose - 1) * 100 : undefined, sinceAddPct: price && w.priceAtAdd ? (price / w.priceAtAdd - 1) * 100 : undefined, logo: w.domain ? this.logos[w.domain] || '' : '' };
+    });
+  }
+
+  async watchAdd({ symbol, name, reason, decision = 'beobachten' }) {
+    const sym = String(symbol || '').trim().toUpperCase();
+    if (!sym) throw new Error('Symbol fehlt');
+    let q = null;
+    try { q = await this.svc.yahoo.chart(sym, '1d', '5m'); } catch { /* added without price */ }
+    const item = { id: uid(), symbol: sym, name: name || q?.name || sym, addedAt: new Date().toISOString(), priceAtAdd: q?.price || null, currency: q?.currency || '', reason: String(reason || '').slice(0, 2000), decision, domain: guessDomain(name || q?.name || '') };
+    if (q) this.quotes[sym] = { ...q, points: downsample(q.points, 120).map((p) => [p[0], p[1]]), fetched: Date.now() };
+    this.watchlist.push(item);
+    this.save('watchlist');
+    this.ensureLogos().catch(() => {});
+    this.changed();
+    return item;
+  }
+
+  watchUpdate(id, patch) {
+    const w = this.watchlist.find((x) => x.id === id);
+    if (!w) return;
+    if (typeof patch.reason === 'string') w.reason = patch.reason.slice(0, 2000);
+    if (['beobachten', 'verworfen', 'gekauft'].includes(patch.decision)) w.decision = patch.decision;
+    if (typeof patch.domain === 'string') { w.domain = patch.domain.trim().toLowerCase(); this.ensureLogos().catch(() => {}); }
+    this.save('watchlist');
+    this.changed();
+  }
+
+  watchRemove(id) { this.watchlist = this.watchlist.filter((w) => w.id !== id); this.save('watchlist'); this.changed(); }
+
+  // ------------------------------------------------------------------ settings
+  setSettings(patch) {
+    const before = this.settings;
+    this.settings = mergeDeep(this.settings, patch);
+    this.save('settings');
+    if (before.includeFees !== this.settings.includeFees || before.account !== this.settings.account) this.recompute();
+    if (before.baseCurrency !== this.settings.baseCurrency) {
+      for (const ins of Object.values(this.instruments)) if (ins.assetClass === 'CRYPTO' && ins.symbolSource !== 'manual') ins.symbol = cryptoSymbol(ins.key, this.base);
+      this.save('instruments');
+      this._hist = null;
+      this.chartCache.clear();
+      this.refreshQuotes().catch(() => {});
+    }
+    if (before.benchmark?.symbol !== this.settings.benchmark?.symbol) { this._hist = null; this.chartCache.clear(); this.refreshQuotes().catch(() => {}); }
+    this.emit('settings', this.settings, before);
+    this.changed();
+    return this.settings;
+  }
+
+  // ------------------------------------------------------------------ export / backup
+  positionsCsv() {
+    const rows = this.positionRows();
+    return toCsv(
+      ['Name', 'ISIN', 'Symbol', 'Stück', 'Ø Einstand', 'Einstand gesamt', `Kurs (${this.base})`, `Wert (${this.base})`, 'Gewicht %', 'Heute %', 'Seit Kauf %', `Seit Kauf (${this.base})`],
+      rows.map((r) => [r.name, r.isin, r.symbol || '', fmtNum(r.shares), fmtNum(r.avgCost), fmtNum(r.cost), r.priced ? fmtNum(r.price) : '', fmtNum(r.value), fmtNum(r.weight), fmtNum(r.dayPct), fmtNum(r.unrealPct), fmtNum(r.unreal)]),
+    );
+  }
+
+  transactionsCsv() {
+    return toCsv(['Datum', 'Typ', 'ISIN', 'Symbol', 'Name', 'Stück', 'Kurs', 'Betrag', 'Gebühr', 'Steuer', 'Währung', 'Konto'],
+      this.txs.map((t) => [t.date.slice(0, 10), t.type, t.isin, t.isin ? '' : t.key, t.name, fmtNum(t.shares), fmtNum(t.price), fmtNum(t.amount), fmtNum(t.fee), fmtNum(t.tax), t.currency, t.account]));
+  }
+
+  backup() {
+    const instruments = {};
+    for (const [k, v] of Object.entries(this.instruments)) instruments[k] = { ...v };
+    return JSON.stringify({
+      app: 'depotwatch', version: VERSION, exportedAt: new Date().toISOString(),
+      transactions: this.txs, instruments, theses: this.theses, journal: this.journal,
+      alerts: this.alerts, watchlist: this.watchlist, settings: this.settings,
+    }, null, 1);
+  }
+
+  restore(text) {
+    let j;
+    try { j = JSON.parse(text); } catch { throw new Error('Die Datei ist keine gültige Sicherung.'); }
+    if (j?.app !== 'depotwatch' || !Array.isArray(j.transactions)) throw new Error('Die Datei ist keine Depotwatch-Sicherung.');
+    const txs = [];
+    for (const t of j.transactions) { try { txs.push(normalizeTx(t)); } catch { /* skip broken rows */ } }
+    this.txs = mergeTransactions([], txs).all;
+    this.instruments = j.instruments && typeof j.instruments === 'object' ? j.instruments : {};
+    this.theses = j.theses && typeof j.theses === 'object' ? j.theses : {};
+    this.journal = Array.isArray(j.journal) ? j.journal : [];
+    this.alerts = Array.isArray(j.alerts) ? j.alerts : [];
+    this.watchlist = Array.isArray(j.watchlist) ? j.watchlist : [];
+    if (j.settings) this.settings = mergeDeep(DEFAULT_SETTINGS, j.settings);
+    for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'settings']) this.save(n);
+    this._hist = null;
+    this.recompute();
+    this.afterDataChange();
+    return { transactions: this.txs.length };
+  }
+
+  resetAll() {
+    for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'cache-quotes', 'cache-daily', 'cache-radar', 'cache-calendar', 'memo', 'import-log']) this.store.remove(n);
+    this._hist = null;
+    this.load();
+  }
+}
+
+function fmtNum(v) {
+  if (!Number.isFinite(v)) return '';
+  return Number(v).toLocaleString('de-DE', { maximumFractionDigits: Math.abs(v) < 1 ? 6 : 4 });
+}
+
+module.exports = { Engine, isIsin };

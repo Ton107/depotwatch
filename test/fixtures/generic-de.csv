@@ -1,0 +1,5 @@
+Datum;Typ;ISIN;Name;Stück;Kurs;Betrag;Gebühr;Steuer
+03.02.2025;Kauf;IE00B4L5Y983;iShares Core MSCI World;12;95,50;;1,00;
+15.03.2025;Kauf;US0378331005;Apple;4;210,10;;1,00;
+20.05.2025;Dividende;US0378331005;Apple;;;0,96;;0,15
+02.09.2025;Verkauf;US0378331005;Apple;2;225,00;;1,00;3,50

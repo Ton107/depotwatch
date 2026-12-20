@@ -1,0 +1,22 @@
+name: Fehler melden
+description: Etwas funktioniert nicht wie erwartet
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "**Bitte keine echten Depotdaten, Kontonummern oder Exportdateien anhängen.** Für Import-Fehler reichen die Spaltenüberschriften und eine ausgedachte Beispielzeile."
+  - type: textarea
+    id: what
+    attributes:
+      label: Was ist passiert?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Was hättest du erwartet?
+  - type: input
+    id: version
+    attributes:
+      label: Version und Betriebssystem
+      placeholder: z. B. 1.0.0, macOS 26

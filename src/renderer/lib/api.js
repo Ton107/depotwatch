@@ -1,0 +1,27 @@
+/**
+ * In the desktop app `window.api` comes from the preload script. In the browser demo
+ * (npm run demo) the same calls go over HTTP to scripts/demo-server.js.
+ */
+function httpApi() {
+  const call = async (method, ...args) => {
+    const r = await fetch('/api/' + method, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Fehler');
+    return j.result;
+  };
+  const api = new Proxy({}, { get: (_t, m) => (m === 'then' ? undefined : (...a) => call(m, ...a)) });
+  const listeners = [];
+  const es = new EventSource('/events');
+  es.addEventListener('state', (e) => { const s = JSON.parse(e.data); listeners.forEach((cb) => cb(s)); });
+  return new Proxy(api, {
+    get(t, m) {
+      if (m === 'onState') return (cb) => { listeners.push(cb); return () => {}; };
+      if (m === 'onNavigate') return () => () => {};
+      if (m === 'platform') return 'demo';
+      if (m === 'demo') return true;
+      return t[m];
+    },
+  });
+}
+
+export const api = window.api || httpApi();

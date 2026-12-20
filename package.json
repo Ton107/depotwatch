@@ -1,0 +1,106 @@
+{
+  "name": "depotwatch",
+  "productName": "Depotwatch",
+  "desktopName": "depotwatch.desktop",
+  "version": "1.0.0",
+  "description": "Portfolio-Tracker für die Menüleiste: Depot importieren, Tagesperformance, Historie, News-Radar mit festen Regeln, Makro- und Quartalszahlen-Kalender, Investment-Thesen. Alles lokal.",
+  "main": "src/main/main.js",
+  "author": "Depotwatch contributors",
+  "license": "MIT",
+  "homepage": "https://github.com/Ton107/depotwatch",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Ton107/depotwatch.git"
+  },
+  "keywords": [
+    "portfolio",
+    "depot",
+    "trade-republic",
+    "stocks",
+    "menubar",
+    "electron",
+    "tracker"
+  ],
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "test": "node --test test/*.test.js",
+    "demo": "node scripts/demo-server.js",
+    "icons": "python3 scripts/make_icons.py",
+    "dist": "electron-builder",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "io.github.depotwatch",
+    "productName": "Depotwatch",
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json",
+      "!src/demo/**/*"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "mac": {
+      "category": "public.app-category.finance",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png",
+      "extendInfo": {
+        "LSUIElement": false
+      },
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.png",
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Finance",
+      "icon": "assets/icon.png",
+      "artifactName": "${productName}-${version}-${arch}.${ext}",
+      "maintainer": "Ton107 <151773527+Ton107@users.noreply.github.com>",
+      "synopsis": "Depot in der Menüleiste: Performance, Thesen, Radar, Kalender",
+      "syncDesktopName": true
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "publish": null
+  },
+  "bugs": {
+    "url": "https://github.com/Ton107/depotwatch/issues"
+  }
+}

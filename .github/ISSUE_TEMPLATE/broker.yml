@@ -1,0 +1,22 @@
+name: Neuen Broker unterstützen
+description: Import-Format eines weiteren Brokers
+labels: [import]
+body:
+  - type: input
+    id: broker
+    attributes:
+      label: Broker
+    validations:
+      required: true
+  - type: textarea
+    id: headers
+    attributes:
+      label: Spaltenüberschriften des Exports
+      description: Nur die erste Zeile der CSV-Datei.
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: Zwei bis drei ausgedachte Beispielzeilen
+      description: Bitte Werte erfinden. Keine echten Buchungen, Namen oder IBANs.

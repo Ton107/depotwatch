@@ -1,0 +1,130 @@
+import { h, clear } from '../lib/dom.js';
+import { date, TYPE_NAMES, CLASS_NAMES, num, price, money } from '../lib/format.js';
+import { card, attempt, readFile, logo, confirmBox, toast } from '../lib/ui.js';
+import { symbolDialog, domainDialog } from './position.js';
+
+const txForm = { date: '', type: 'BUY', isin: '', name: '', shares: '', price: '', amount: '', fee: '', tax: '', assetClass: 'STOCK' };
+let txFilter = '';
+
+/** Drop zone + file picker. Used on the welcome screen too. */
+export function importBox(ctx) {
+  const input = h('input', { type: 'file', accept: '.csv,.txt,text/csv', hidden: true });
+  const drop = h('div', { class: 'drop card' },
+    h('h2', null, 'CSV-Export hierher ziehen'),
+    h('p', { class: 'mute' }, 'Trade Republic (Transaktionsexport), allgemeine Buchungslisten oder eine einfache Bestandsliste. Doppelte Buchungen werden übersprungen.'),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+        if (ctx.api.demo) { input.click(); return; }
+        const r = await attempt(() => ctx.api.importFile());
+        if (r) report(r);
+      } }, 'Datei auswählen …')),
+    input);
+  const handle = async (file) => {
+    if (!file) return;
+    if (file.size > 25 * 1024 * 1024) { toast('Die Datei ist größer als 25 MB.', 'bad'); return; }
+    const text = await readFile(file);
+    const r = await attempt(() => ctx.api.importText(file.name, text));
+    if (r) report(r);
+  };
+  input.addEventListener('change', () => handle(input.files[0]));
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); handle(e.dataTransfer.files[0]); });
+  return drop;
+}
+
+function report(r) {
+  toast(`${r.format}: ${r.added} neue Buchungen${r.skipped ? `, ${r.skipped} schon vorhanden` : ''}`);
+}
+
+export function render(root, s, ctx) {
+  root.append(h('div', { class: 'page-head' }, h('h1', null, 'Daten & Import')));
+  root.append(importBox(ctx));
+
+  if (s.importLog) {
+    const l = s.importLog;
+    root.append(card('Letzter Import', h('span', { class: 'mute small' }, date(l.at, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })),
+      h('p', null, `${l.file || 'Datei'} · ${l.format} · ${l.added} neu, ${l.skipped} schon vorhanden`),
+      l.warnings?.length ? h('ul', { class: 'small mute' }, l.warnings.map((w) => h('li', null, w))) : null));
+  }
+
+  // instruments
+  if (s.instruments.length) {
+    root.append(h('section', { class: 'card flush' },
+      h('header', null, h('h2', null, 'Wertpapiere und Kurssymbole'), h('div', { class: 'grow' }),
+        h('button', { class: 'btn small', type: 'button', onclick: () => attempt(() => ctx.api.resolveSymbols(), 'Symbole werden neu gesucht') }, 'Automatisch neu zuordnen')),
+      h('p', { class: 'mute small', style: { padding: '0 18px' } }, 'Kurse kommen von Yahoo Finance. Stimmt ein Kurs nicht, wähle hier die passende Börse. Manuelle Zuordnungen bleiben erhalten.'),
+      h('div', { class: 'tablewrap' }, h('table', null,
+        h('thead', null, h('tr', null, h('th', null, 'Wertpapier'), h('th', null, 'ISIN'), h('th', null, 'Art'), h('th', null, 'Kurssymbol'), h('th', null, 'Logo'), h('th', null, ''))),
+        h('tbody', null, s.instruments.slice().sort((a, b) => Number(b.open) - Number(a.open) || a.name.localeCompare(b.name)).map((i) => h('tr', null,
+          h('td', null, h('div', { class: 'namecell' }, logo(i), h('div', null, h('b', null, i.name), h('span', { class: 'sub' }, i.open ? 'im Depot' : 'verkauft')))),
+          h('td', null, h('span', { class: 'small' }, i.isin || i.key)),
+          h('td', null, CLASS_NAMES[i.assetClass] || ''),
+          h('td', null, i.symbol ? h('span', null, i.symbol, i.symbolSource === 'manual' ? h('span', { class: 'tag', style: { marginLeft: '6px' } }, 'manuell') : null) : h('span', { class: i.assetClass === 'DERIVATIVE' ? 'mute' : 'tag warn' }, i.assetClass === 'DERIVATIVE' ? 'kein Kurs' : 'fehlt')),
+          h('td', null, h('span', { class: 'small mute' }, i.domain || '–')),
+          h('td', { class: 'r' },
+            h('button', { class: 'link small', type: 'button', onclick: () => symbolDialog(ctx, i) }, 'Symbol'), ' · ',
+            h('button', { class: 'link small', type: 'button', onclick: () => domainDialog(ctx, i) }, 'Logo')))))))));
+  }
+
+  // manual transaction
+  const f = txForm;
+  const isTrade = ['BUY', 'SELL'].includes(f.type);
+  root.append(card('Buchung von Hand erfassen', null, h('div', { class: 'form' },
+    h('div', { class: 'form-row' },
+      h('label', { class: 'field' }, 'Datum', h('input', { type: 'date', value: f.date, oninput: (e) => { f.date = e.target.value; } })),
+      h('label', { class: 'field' }, 'Art', h('select', { onchange: (e) => { f.type = e.target.value; ctx.rerender(); } }, Object.entries(TYPE_NAMES).map(([v, l]) => h('option', { value: v, selected: f.type === v }, l)))),
+      ['BUY', 'SELL', 'DIVIDEND', 'TRANSFER_IN', 'TRANSFER_OUT'].includes(f.type) ? h('label', { class: 'field' }, 'ISIN oder Symbol', h('input', { type: 'text', value: f.isin, placeholder: 'z. B. US0378331005 oder BTC', oninput: (e) => { f.isin = e.target.value.trim().toUpperCase(); } })) : null,
+      ['BUY', 'SELL', 'DIVIDEND', 'TRANSFER_IN', 'TRANSFER_OUT'].includes(f.type) ? h('label', { class: 'field' }, 'Name', h('input', { type: 'text', value: f.name, oninput: (e) => { f.name = e.target.value; } })) : null),
+    h('div', { class: 'form-row' },
+      isTrade || f.type.startsWith('TRANSFER') ? h('label', { class: 'field' }, 'Stück', h('input', { type: 'number', step: 'any', min: '0', value: f.shares, oninput: (e) => { f.shares = e.target.value; } })) : null,
+      isTrade || f.type.startsWith('TRANSFER') ? h('label', { class: 'field' }, 'Kurs (€)', h('input', { type: 'number', step: 'any', min: '0', value: f.price, oninput: (e) => { f.price = e.target.value; } })) : null,
+      !isTrade ? h('label', { class: 'field' }, 'Betrag (€)', h('input', { type: 'number', step: 'any', min: '0', value: f.amount, oninput: (e) => { f.amount = e.target.value; } })) : null,
+      h('label', { class: 'field' }, 'Gebühr (€)', h('input', { type: 'number', step: 'any', min: '0', value: f.fee, oninput: (e) => { f.fee = e.target.value; } })),
+      h('label', { class: 'field' }, 'Steuer (€)', h('input', { type: 'number', step: 'any', value: f.tax, oninput: (e) => { f.tax = e.target.value; } })),
+      isTrade ? h('label', { class: 'field' }, 'Anlageklasse', h('select', { onchange: (e) => { f.assetClass = e.target.value; } }, Object.entries(CLASS_NAMES).map(([v, l]) => h('option', { value: v, selected: f.assetClass === v }, l)))) : null),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+        if (!f.date) { toast('Bitte ein Datum angeben.', 'bad'); return; }
+        const isin = /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(f.isin) ? f.isin : '';
+        const ok = await attempt(() => ctx.api.addTransaction({
+          date: f.date + 'T12:00:00Z', type: f.type, key: f.isin, isin, name: f.name, assetClass: isTrade ? f.assetClass : '',
+          shares: Number(f.shares) || 0, price: Number(f.price) || 0, amount: Number(f.amount) || 0, fee: Number(f.fee) || 0, tax: Number(f.tax) || 0, currency: s.base,
+        }), 'Buchung gespeichert');
+        if (ok) Object.assign(f, { shares: '', price: '', amount: '', fee: '', tax: '' });
+      } }, 'Speichern'),
+      h('span', { class: 'mute small' }, 'Tipp: Aktiensplit als „Einlieferung“ der zusätzlichen Stücke zum Kurs 0 erfassen.')))));
+
+  // transactions
+  const box = h('div', null, h('p', { class: 'mute', style: { padding: '0 18px 18px' } }, 'Lädt …'));
+  root.append(h('section', { class: 'card flush' },
+    h('header', null, h('h2', null, `Alle Buchungen (${s.transactionsCount})`), h('div', { class: 'grow' }),
+      h('select', { 'aria-label': 'Filter', style: { width: 'auto' }, onchange: (e) => { txFilter = e.target.value; ctx.rerender(); } },
+        h('option', { value: '' }, 'Alle Arten'), Object.entries(TYPE_NAMES).map(([v, l]) => h('option', { value: v, selected: txFilter === v }, l))),
+      h('button', { class: 'btn small', type: 'button', onclick: () => attempt(() => ctx.api.exportTransactions(), 'Gespeichert') }, 'Als CSV')),
+    box));
+  ctx.api.listTransactions({ type: txFilter || undefined, limit: 500 }).then((list) => {
+    clear(box).append(list.length ? h('div', { class: 'tablewrap', style: { maxHeight: '520px', overflowY: 'auto' } }, h('table', null,
+      h('thead', null, h('tr', null, h('th', null, 'Datum'), h('th', null, 'Art'), h('th', null, 'Wertpapier'), h('th', { class: 'r' }, 'Stück'), h('th', { class: 'r' }, 'Kurs'), h('th', { class: 'r' }, 'Betrag'), h('th', { class: 'r' }, 'Gebühr'), h('th', { class: 'r' }, 'Steuer'), h('th', null, 'Quelle'), h('th', null, ''))),
+      h('tbody', null, list.map((t) => h('tr', null,
+        h('td', null, date(t.date)), h('td', null, TYPE_NAMES[t.type] || t.type), h('td', null, t.instrument || ''),
+        h('td', { class: 'r' }, t.shares ? num(t.shares, 6) : ''), h('td', { class: 'r' }, t.price ? price(t.price, t.currency) : ''),
+        h('td', { class: 'r' }, money(t.amount, t.currency)), h('td', { class: 'r' }, t.fee ? money(t.fee, t.currency) : ''), h('td', { class: 'r' }, t.tax ? money(t.tax, t.currency) : ''),
+        h('td', null, h('span', { class: 'small mute' }, t.source)),
+        h('td', { class: 'r' }, h('button', { class: 'link small', type: 'button', onclick: async () => {
+          if (await confirmBox('Buchung löschen?', `${TYPE_NAMES[t.type]} vom ${date(t.date)} wird gelöscht. Bei einem erneuten Import der Datei käme sie wieder.`, 'Löschen', true)) attempt(() => ctx.api.deleteTransaction(t.id), 'Gelöscht');
+        } }, 'Löschen'))))))) : h('p', { class: 'mute', style: { padding: '0 18px 18px' } }, 'Keine Buchungen.'));
+  }).catch(() => clear(box).append(h('p', { class: 'mute' }, 'Konnten nicht geladen werden.')));
+
+  root.append(h('div', { class: 'grid2' },
+    card('Export & Sicherung', null, h('div', { class: 'actions' },
+      h('button', { class: 'btn', type: 'button', onclick: () => attempt(() => ctx.api.exportPositions(), 'Gespeichert') }, 'Positionen als CSV'),
+      h('button', { class: 'btn', type: 'button', onclick: () => attempt(() => ctx.api.backup(), 'Sicherung gespeichert') }, 'Sicherung speichern'),
+      h('button', { class: 'btn', type: 'button', onclick: async () => { const r = await attempt(() => ctx.api.restore()); if (r) toast(`Wiederhergestellt: ${r.transactions} Buchungen`); } }, 'Sicherung laden')),
+      h('p', { class: 'mute small', style: { marginTop: '10px' } }, 'Die Sicherung enthält Buchungen, Thesen, Journal, Alarme, Watchlist und Einstellungen, aber keinen API-Key.')),
+    card('Speicherort', null,
+      h('p', { class: 'small' }, 'Alle Daten liegen nur auf diesem Computer im Benutzerordner von Depotwatch.'),
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn', type: 'button', onclick: () => ctx.api.showDataFolder() }, 'Ordner öffnen'),
+        h('button', { class: 'btn danger', type: 'button', onclick: () => attempt(() => ctx.api.resetAll()) }, 'Alle Daten löschen …')))));
+}

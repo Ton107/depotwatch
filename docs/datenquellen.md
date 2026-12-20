@@ -1,0 +1,26 @@
+# Datenquellen
+
+Depotwatch nutzt frei erreichbare Schnittstellen. Sie sind **nicht offiziell dokumentiert** und können sich ändern. Wenn eine Quelle ausfällt, zeigt die App den letzten bekannten Stand und sagt das dazu.
+
+| Was | Quelle | Häufigkeit |
+|---|---|---|
+| Kurse, Charts, Wechselkurse | Yahoo Finance (`query1.finance.yahoo.com/v8/finance/chart`) | alle 2 Minuten (einstellbar) |
+| ISIN → Kurssymbol | Yahoo Finance Suche | einmal pro Wertpapier |
+| Termine der Quartalszahlen | TradingView Screener, ersatzweise Yahoo | einmal am Tag |
+| Makrokalender | TradingView Economic Calendar, ersatzweise Forex Factory (nur laufende Woche) | einmal am Tag |
+| Schlagzeilen | Google News RSS | einmal am Tag oder auf Knopfdruck |
+| Logos | Google Favicon-Dienst | einmal pro Wertpapier |
+| Einordnung (optional) | Anthropic API mit deinem Key | beim Radar und Kalender |
+
+## Kurssymbole
+
+- **Aktien:** Heimatbörse nach dem Länderkürzel der ISIN (z. B. `DE` → Xetra, `US` → NASDAQ/NYSE, `HK` → Hongkong).
+- **ETFs:** bevorzugt Xetra in Euro (`.DE`).
+- **Krypto:** `BTC-EUR`, `ETH-EUR` usw.
+- Kurse in Fremdwährung werden mit dem aktuellen Wechselkurs in deine Basiswährung umgerechnet. Pence (`GBp`) und ähnliche Untereinheiten werden erkannt.
+
+Stimmt eine Zuordnung nicht, kannst du sie unter *Daten & Import → Wertpapiere und Kurssymbole* von Hand ändern.
+
+## Was übertragen wird
+
+Kurssymbole und Namen deiner Wertpapiere gehen an die jeweilige Quelle. Stückzahlen, Beträge und deine Buchungen verlassen den Computer nie. An Claude gehen nur Schlagzeilen, Namen der Wertpapiere und Termine.

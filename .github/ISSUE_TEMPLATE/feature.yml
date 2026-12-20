@@ -1,0 +1,14 @@
+name: Idee
+description: Vorschlag für eine neue Funktion
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Was soll Depotwatch können?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Wofür brauchst du das?
