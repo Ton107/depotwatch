@@ -32,3 +32,9 @@ Mehr in [docs/architektur.md](docs/architektur.md).
 1. Ein Modul mit `detect(headers)` und `parse(rows)` anlegen, das `normalizeTx`-Objekte zurückgibt (siehe `traderepublic.js`).
 2. In `src/core/importers/index.js` vor dem allgemeinen Import eintragen.
 3. Beispieldatei mit erfundenen Werten und Test ergänzen.
+
+## Neue Version veröffentlichen
+
+1. Version in `package.json` erhöhen und `CHANGELOG.md` ergänzen.
+2. Auf GitHub unter *Releases → Draft a new release* einen Tag wie `v1.1.0` anlegen und den Release veröffentlichen.
+3. Der Workflow „Release“ baut die Apps für macOS, Windows und Linux und hängt sie nach etwa 15 Minuten an den Release an.

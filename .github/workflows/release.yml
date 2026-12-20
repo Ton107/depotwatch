@@ -1,10 +1,10 @@
 name: Release
 
-# Builds the apps for macOS, Windows and Linux when a version tag (v1.2.3) is pushed
-# and attaches them to a GitHub release.
+# Runs when a release is published on GitHub (Releases → "Draft a new release").
+# Builds the apps for macOS, Windows and Linux and attaches them to that release.
 on:
-  push:
-    tags: ['v*']
+  release:
+    types: [published]
 
 permissions:
   contents: write
@@ -44,7 +44,7 @@ jobs:
             dist/*.AppImage
             dist/*.deb
 
-  release:
+  upload:
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -52,11 +52,8 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Create release
+      - name: Attach to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Depotwatch ${GITHUB_REF_NAME#v}" \
-            --notes "Downloads für macOS (Apple Silicon: arm64, Intel: x64), Windows und Linux. Die Apps sind nicht signiert, beim ersten Start unter macOS bitte unter Systemeinstellungen → Datenschutz & Sicherheit erlauben. Änderungen: siehe CHANGELOG.md."
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
