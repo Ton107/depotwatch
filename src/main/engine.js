@@ -13,6 +13,8 @@ const { estimateYear } = require('../core/tax');
 const { chooseYahooSymbol, cryptoSymbol, tradingViewCandidates, isinRegion } = require('../core/symbols');
 const { guessDomain } = require('../core/domains');
 const catalog = require('../core/catalog');
+const D = require('../core/day');
+const { modelId } = require('../services/claude');
 const radarCore = require('../core/radar');
 const cal = require('../core/calendar');
 const { evaluateAlerts } = require('../core/alerts');
@@ -60,6 +62,7 @@ class Engine extends EventEmitter {
   load() {
     const s = this.store;
     this.settings = mergeDeep(DEFAULT_SETTINGS, s.get('settings', {}));
+    if (this.settings.claude) this.settings.claude.model = modelId(this.settings.claude.model);
     this.txs = s.get('transactions', []);
     this.instruments = s.get('instruments', {});
     this.theses = s.get('theses', {});
@@ -269,6 +272,23 @@ class Engine extends EventEmitter {
   }
 
   // ------------------------------------------------------------------ quotes
+  /** Quote with today's five-minute prices; what trades around the clock needs yesterday too. */
+  async fetchDay(symbol) {
+    const round = D.is24h(symbol, this.quotes[symbol]?.type);
+    const q = await this.svc.yahoo.chart(symbol, round ? '2d' : '1d', '5m');
+    if (!q) return q;
+    let points = q.points.map((p) => [p[0], p[1]]);
+    let { prevClose } = q;
+    if (round) {
+      // keep the last price before midnight as the reference and drop the rest of yesterday
+      const mid = D.startOfDay();
+      const first = points.findIndex((p) => p[0] >= mid);
+      points = first < 0 ? points.slice(-1) : points.slice(Math.max(0, first - 1));
+      if (points.length) prevClose = points[0][1];
+    }
+    return { ...q, prevClose, points: downsample(points, 300), fetched: Date.now() };
+  }
+
   async refreshQuotes() {
     // retry symbol lookups that failed for lack of a connection, at most every 10 minutes
     if (Object.values(this.instruments).some((i) => i.symbol === undefined) && Date.now() - (this._lastResolve || 0) > 10 * 60e3) {
@@ -281,25 +301,26 @@ class Engine extends EventEmitter {
     for (const s of syms) { const p = fxPair(this.base, this.quotes[s]?.currency || 'EUR'); if (p) pairs.add(p); }
     const all = [...syms, ...pairs];
     if (!all.length) { this.status.quotes = { at: Date.now(), ok: true, msg: '' }; this.changed(); return; }
-    const res = await this.svc.pool(all.map((s) => () => this.svc.yahoo.chart(s, '1d', '5m')), 5);
+    const res = await this.svc.pool(all.map((s) => () => this.fetchDay(s)), 5);
     let ok = 0;
     const newPairs = new Set();
     res.forEach((q, i) => {
       if (!q) return;
       ok++;
-      this.quotes[all[i]] = { ...q, points: downsample(q.points, 120).map((p) => [p[0], p[1]]), fetched: Date.now() };
+      this.quotes[all[i]] = q;
       const p = fxPair(this.base, q.currency);
       if (p && !this.quotes[p]) newPairs.add(p);
     });
     if (newPairs.size) {
-      const fx = await this.svc.pool([...newPairs].map((s) => () => this.svc.yahoo.chart(s, '1d', '5m')), 4);
-      [...newPairs].forEach((s, i) => { if (fx[i]) this.quotes[s] = { ...fx[i], points: [], fetched: Date.now() }; });
+      const fx = await this.svc.pool([...newPairs].map((s) => () => this.fetchDay(s)), 4);
+      [...newPairs].forEach((s, i) => { if (fx[i]) this.quotes[s] = fx[i]; });
     }
     this.status.quotes = {
       at: Date.now(),
       ok: ok > 0,
       msg: ok === 0 ? 'Keine Kurse geladen. Prüfe die Internetverbindung.' : (ok < all.length ? `${all.length - ok} Kurse fehlen.` : ''),
     };
+    for (const k of this.chartCache.keys()) if (!k.includes('|1W|')) this.chartCache.delete(k); // they end with the current price
     this.save('cache-quotes');
     this.health.quotes = { ok: ok > 0, at: Date.now(), msg: ok ? `${ok} von ${all.length} Kursen` : 'Keine Kurse geladen' };
     this.checkAlerts();
@@ -312,16 +333,14 @@ class Engine extends EventEmitter {
   // ------------------------------------------------------------------ snapshot for the UI
   positionRows() {
     const base = this.base;
+    const mid = D.startOfDay();
     const rows = this.ledger.open.map((p) => {
       const ins = this.instruments[p.key] || {};
       const q = ins.symbol ? this.quotes[ins.symbol] : undefined;
-      const rateNow = (pair) => this.rateOf(pair);
-      const ratePrev = (pair) => this.rateOf(pair, true);
-      const price = q ? toBase(q.price, q.currency, base, rateNow) : undefined;
-      const prev = q ? toBase(q.prevClose, q.currency, base, ratePrev) : undefined;
-      const priced = Number.isFinite(price);
-      const value = priced ? p.shares * price : p.cost;
-      const dayAbs = priced && Number.isFinite(prev) ? p.shares * (price - prev) : 0;
+      const d = D.dayPosition(p, q, base, (pair) => this.quotes[pair], mid);
+      const { priced, price, prev } = d;
+      const value = d.end;
+      const dayAbs = d.end - d.start;
       const theses = this.theses[p.key];
       return {
         key: p.key, isin: p.isin, name: ins.displayName || p.name, assetClass: p.assetClass,
@@ -329,7 +348,7 @@ class Engine extends EventEmitter {
         logo: ins.domain ? this.logos[ins.domain] || '' : '',
         quoteCurrency: q?.currency || '', priceLocal: q?.price, prevLocal: q?.prevClose,
         shares: p.shares, avgCost: p.avgCost, cost: p.cost, price, prev, value, priced,
-        dayAbs, dayPct: priced && prev ? (price / prev - 1) * 100 : 0,
+        dayAbs, dayPct: d.start > 0 ? (dayAbs / d.start) * 100 : 0,
         unreal: value - p.cost, unrealPct: p.cost ? (value / p.cost - 1) * 100 : 0,
         realized: p.realized, dividends: p.dividends, firstBuy: p.firstBuy,
         holdingDays: p.firstBuy ? Math.floor((Date.now() - Date.parse(p.firstBuy)) / 864e5) : 0,
@@ -407,6 +426,7 @@ class Engine extends EventEmitter {
       base,
       settings: this.settings,
       hasApiKey: Boolean(this.secrets.getApiKey()),
+      claudeModels: this.svc.claude?.MODELS || [],
       dataSources: this.dataSourcesInfo(),
       update: this.updateInfo(),
       status: this.status,
@@ -423,6 +443,7 @@ class Engine extends EventEmitter {
         positions: positions.length, unpriced: unpriced.length,
         benchDiff: Object.values(bench).reduce((a, b) => a + b.diff, 0),
         benchCovered: Object.keys(bench).length,
+        session: this.lastSession(positions),
         periods: this.periodChanges({ dayAbs, dayPct: prevValue ? (dayAbs / prevValue) * 100 : 0 }),
       },
       positions,
@@ -519,16 +540,37 @@ class Engine extends EventEmitter {
     return this.daily[symbol];
   }
 
+  /**
+   * Daily closes ending with the current price. The closes are fetched once a day, so without
+   * this the long charts and the index comparison would keep the price of that moment.
+   * @param {boolean} [force]  also when only the exchange rate has moved today
+   */
+  withLive(symbol, d, force = false) {
+    const q = this.quotes[symbol];
+    if (!q || !(q.price > 0) || (q.currency && d.currency && q.currency !== d.currency)) return d.series;
+    if (!force && !D.dayQuote(q, D.startOfDay()).traded) return d.series;
+    const today = localDay();
+    const past = d.series.filter(([k]) => k < today);
+    return past.length ? [...past, [today, q.price]] : d.series;
+  }
+
+  /** Daily closes and rates of a symbol, both ending with today's values. */
+  liveSeries(symbol, d, pair, fx) {
+    const moved = pair && fx && this.quotes[pair] && D.dayQuote(this.quotes[pair], D.startOfDay())?.traded;
+    return { series: this.withLive(symbol, d, moved), rates: fx ? this.withLive(pair, fx) : null };
+  }
+
   /** daily series converted to the base currency */
   async dailyInBase(symbol, fromDay) {
     const d = await this.ensureDaily(symbol, fromDay);
     const pair = fxPair(this.base, d.currency);
     const { div } = major(d.currency);
-    if (!pair) return d.series.map(([k, v]) => [k, v / div]);
+    if (!pair) return this.withLive(symbol, d).map(([k, v]) => [k, v / div]);
     const fx = await this.ensureDaily(pair, fromDay);
-    const m = new Map(fx.series);
-    let last = fx.series[0]?.[1];
-    return d.series.map(([k, v]) => { if (m.has(k)) last = m.get(k); return [k, last ? v / div / last : undefined]; }).filter((x) => Number.isFinite(x[1]));
+    const { series, rates } = this.liveSeries(symbol, d, pair, fx);
+    const m = new Map(rates);
+    let last = rates[0]?.[1];
+    return series.map(([k, v]) => { if (m.has(k)) last = m.get(k); return [k, last ? v / div / last : undefined]; }).filter((x) => Number.isFinite(x[1]));
   }
 
   benchmarkSeries() {
@@ -536,17 +578,19 @@ class Engine extends EventEmitter {
     const c = s && this.daily[s];
     if (!c) return null;
     const pair = fxPair(this.base, c.currency);
-    if (!pair) return c.series;
+    if (!pair) return this.withLive(s, c);
     const fx = this.daily[pair];
     if (!fx) return null;
-    const m = new Map(fx.series);
-    let last = fx.series[0]?.[1];
-    return c.series.map(([k, v]) => { if (m.has(k)) last = m.get(k); return [k, last ? v / last : undefined]; }).filter((x) => Number.isFinite(x[1]));
+    const { series, rates } = this.liveSeries(s, c, pair, fx);
+    const m = new Map(rates);
+    let last = rates[0]?.[1];
+    return series.map(([k, v]) => { if (m.has(k)) last = m.get(k); return [k, last ? v / last : undefined]; }).filter((x) => Number.isFinite(x[1]));
   }
 
   async portfolioHistory() {
     const today = localDay();
-    if (this._hist && this._hist.day === today && this._hist.txCount === this.txs.length && this._hist.base === this.base) return this._hist;
+    if (this._hist && this._hist.day === today && this._hist.txCount === this.txs.length && this._hist.base === this.base && this._hist.quotesAt === this.status.quotes.at) return this._hist;
+    const quotesAt = this.status.quotes.at;
     const txs = this.ledger ? this.txs.filter((t) => !this.settings.account || t.account === this.settings.account) : this.txs;
     const from = (this.ledger.firstDate || new Date().toISOString()).slice(0, 10);
     const keys = [...new Set(txs.filter((t) => ['BUY', 'SELL', 'TRANSFER_IN', 'TRANSFER_OUT'].includes(t.type)).map((t) => t.key))];
@@ -562,7 +606,7 @@ class Engine extends EventEmitter {
     const bSym = this.settings.benchmark?.symbol;
     if (bSym) { try { bench = await this.dailyInBase(bSym, from); } catch { bench = null; } }
     const h = buildHistory({ transactions: txs, prices, benchmark: bench, to: today });
-    this._hist = { day: today, txCount: this.txs.length, base: this.base, points: h.points, unpriced: [...new Set([...h.unpriced, ...missing])], prices, bench, txs };
+    this._hist = { day: today, quotesAt, txCount: this.txs.length, base: this.base, points: h.points, unpriced: [...new Set([...h.unpriced, ...missing])], prices, bench, txs };
     this.changed(); // benchmark comparison may now be available
     return this._hist;
   }
@@ -583,50 +627,73 @@ class Engine extends EventEmitter {
     const hit = this.chartCache.get(ck);
     if (hit && Date.now() - hit.at < (range === '1D' ? 60e3 : range === '1W' ? 10 * 60e3 : 30 * 60e3)) return hit.data;
     let data;
-    if (range === '1D' || range === '1W') data = await this.intradayChart(key, range);
+    if (range === '1D') data = await this.todayChart(key);
+    else if (range === '1W') data = await this.weekChart(key);
     else data = key === 'portfolio' ? await this.portfolioChart(range) : await this.instrumentChart(key, range);
     this.chartCache.set(ck, { at: Date.now(), data });
     return data;
   }
 
-  async intradayChart(key, range) {
-    const [yr, iv] = range === '1D' ? ['1d', '5m'] : ['5d', '30m'];
+  /** Today from midnight: the axis covers the whole day, the line ends now. */
+  async todayChart(key) {
+    const now = Date.now();
+    const mid = D.startOfDay(now);
+    if (key === 'portfolio') {
+      const open = this.ledger.open;
+      if (!open.some((p) => this.quoteOfKey(p.key))) return { kind: 'value', points: [], baseline: 0 };
+      const parts = open.map((p) => D.dayPosition(p, this.quoteOfKey(p.key), this.base, (pair) => this.quotes[pair], mid));
+      return { kind: 'value', currency: this.base, ...D.dayChart(parts, now), session: this.lastSession(), note: 'Von 0 bis 24 Uhr. Vor Börsenöffnung zählt der letzte Kurs von gestern; heute gekaufte Stücke zählen ab ihrem Kaufpreis.' };
+    }
+    const sym = this.instruments[key]?.symbol;
+    if (!sym) return { kind: 'price', points: [] };
+    const q = this.quotes[sym] || await this.fetchDay(sym);
+    const d = D.dayQuote(q, mid);
+    if (!d) return { kind: 'price', points: [] };
+    const part = { start: d.base, end: d.price, at: d.at };
+    const row = { value: d.price, quote: q, price: d.price, shares: 1, symbol: sym };
+    return { kind: 'price', currency: q.currency, ...D.dayChart([part], now), session: D.lastSession([row], mid), markers: this.markers(key, mid), note: 'Von 0 bis 24 Uhr. Vor Börsenöffnung steht hier der letzte Kurs von gestern.' };
+  }
+
+  /** Last trading day of the depot while no exchange has opened today, else null. */
+  lastSession(rows = this.positionRows()) {
+    return D.lastSession(rows.filter((r) => r.priced).map((r) => ({ value: r.value, quote: this.quotes[r.symbol], price: r.price, shares: r.shares, symbol: r.symbol })), D.startOfDay());
+  }
+
+  /** The last five trading days in half-hour steps. */
+  async weekChart(key) {
     const keys = key === 'portfolio' ? this.ledger.open.map((p) => p.key) : [key];
     const series = await this.svc.pool(keys.map((k) => async () => {
       const sym = this.instruments[k]?.symbol;
       if (!sym) return null;
-      const q = range === '1D' && this.quotes[sym]?.points?.length > 3 ? this.quotes[sym] : await this.svc.yahoo.chart(sym, yr, iv);
+      const q = await this.svc.yahoo.chart(sym, '5d', '30m');
       const fx = fxPair(this.base, q.currency);
       const rate = fx ? this.rateOf(fx) : 1;
-      const prevRate = fx ? this.rateOf(fx, true) : 1;
       const { div } = major(q.currency);
       if (!rate) return null;
       const shares = key === 'portfolio' ? this.ledger.open.find((p) => p.key === k).shares : 1;
-      return { k, shares, pts: q.points.map(([t, v]) => [t, (v / div / rate) * shares]), base: (q.prevClose / div / (range === '1D' ? prevRate : rate)) * shares, local: q.points.map(([t, v]) => [t, v]), localBase: q.prevClose, currency: q.currency };
+      return { pts: q.points.map(([t, v]) => [t, (v / div / rate) * shares]), local: q.points.map(([t, v]) => [t, v]), currency: q.currency };
     }), 4);
     const ok = series.filter(Boolean);
     if (!ok.length) return { kind: 'value', points: [], baseline: 0 };
     if (key !== 'portfolio') {
       const s = ok[0];
-      const pts = range === '1D' ? s.local : s.local;
-      const baseline = range === '1D' ? s.localBase : pts[0]?.[1];
-      return { kind: 'price', currency: s.currency, points: pts.map(([t, v]) => ({ t, v })), baseline, markers: this.markers(key, pts[0]?.[0]) };
+      return { kind: 'price', currency: s.currency, points: s.local.map(([t, v]) => ({ t, v })), baseline: s.local[0]?.[1], markers: this.markers(key, s.local[0]?.[0]) };
     }
     // combine: union of timestamps rounded to the interval, carry each series forward
-    const step = range === '1D' ? 300e3 : 1800e3;
-    const times = [...new Set(ok.flatMap((s) => s.pts.map((p) => Math.floor(p[0] / step) * step)))].sort((a, b) => a - b);
+    const step = 1800e3;
+    const slot = (t) => Math.floor(t / step) * step;
+    const times = [...new Set(ok.flatMap((s) => s.pts.map((p) => slot(p[0]))))].sort((a, b) => a - b);
     const idx = ok.map(() => 0);
-    const last = ok.map((s) => (range === '1D' ? s.base : s.pts[0]?.[1]));
+    const last = ok.map((s) => s.pts[0]?.[1]);
     const points = times.map((t) => {
       let v = 0;
       ok.forEach((s, i) => {
-        while (idx[i] < s.pts.length && Math.floor(s.pts[idx[i]][0] / step) * step <= t) { last[i] = s.pts[idx[i]][1]; idx[i]++; }
+        while (idx[i] < s.pts.length && slot(s.pts[idx[i]][0]) <= t) { last[i] = s.pts[idx[i]][1]; idx[i]++; }
         v += last[i] || 0;
       });
       return { t, v };
     });
-    const baseline = range === '1D' ? ok.reduce((a, s) => a + s.base, 0) : points[0]?.v;
-    return { kind: 'value', currency: this.base, points, baseline, note: 'Mit den heutigen Stückzahlen' };
+    return { kind: 'value', currency: this.base, points, baseline: points[0]?.v, note: 'Mit den heutigen Stückzahlen' };
   }
 
   async portfolioChart(range) {
@@ -658,7 +725,7 @@ class Engine extends EventEmitter {
       from = first && first < five ? first : five;
     }
     const d = await this.ensureDaily(sym, from);
-    const pts = d.series.filter(([k]) => k >= from);
+    const pts = this.withLive(sym, d).filter(([k]) => k >= from);
     const out = downsample(pts, 500).map(([k, v]) => ({ t: Date.parse(k + 'T12:00:00Z'), v }));
     return { kind: 'price', currency: d.currency, points: out, baseline: out[0]?.v, markers: this.markers(key, out[0]?.t) };
   }
@@ -783,7 +850,7 @@ Fokus des Anlegers: ${this.settings.calendar.focus || 'keiner'}. Keine Empfehlun
 ${todo.map((e, i) => `[${i}] ${e.day} ${e.time || ''} ${e.region} · ${e.title}${e.forecast ? ' · Prognose ' + e.forecast : ''}${e.previous ? ' · zuvor ' + e.previous : ''}`).join('\n')}
 
 Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
-            const answer = await this.svc.claude.completeJson({ apiKey, model: this.settings.claude.model, prompt, maxTokens: 6000, schema: NOTES_SCHEMA });
+            const answer = await this.svc.claude.completeJson({ apiKey, model: this.settings.claude.model, prompt, schema: NOTES_SCHEMA });
             const j = radarCore.extractJson(answer);
             for (const n of Array.isArray(j.notes) ? j.notes : []) { const e = todo[Number(n?.i)]; if (e && typeof n.text === 'string') notes[e.id] = n.text.slice(0, 500); }
           } catch (e) { diag.push(`Notizen von Claude fehlgeschlagen (${e.message})`); }
@@ -826,7 +893,7 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
     const quotesByKey = {};
     for (const a of this.alerts) {
       const q = this.quoteOfKey(a.key) || this.quotes[a.symbol];
-      if (q) quotesByKey[a.key] = { price: q.price, currency: q.currency, dayPct: q.prevClose ? (q.price / q.prevClose - 1) * 100 : NaN };
+      if (q) quotesByKey[a.key] = { price: q.price, currency: q.currency, dayPct: D.dayPct(q) ?? NaN };
     }
     const rows = Object.fromEntries(this.positionRows().map((r) => [r.key, r]));
     const { alerts, fired } = evaluateAlerts(this.alerts, quotesByKey, rows, localDay());
@@ -925,7 +992,7 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
     return this.watchlist.map((w) => {
       const q = w.symbol ? this.quotes[w.symbol] : undefined;
       const price = q?.price;
-      return { ...w, price, currency: q?.currency || w.currency, dayPct: q?.prevClose ? (q.price / q.prevClose - 1) * 100 : undefined, sinceAddPct: price && w.priceAtAdd ? (price / w.priceAtAdd - 1) * 100 : undefined, logo: w.domain ? this.logos[w.domain] || '' : '' };
+      return { ...w, price, currency: q?.currency || w.currency, dayPct: D.dayPct(q), sinceAddPct: price && w.priceAtAdd ? (price / w.priceAtAdd - 1) * 100 : undefined, logo: w.domain ? this.logos[w.domain] || '' : '' };
     });
   }
 

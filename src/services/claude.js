@@ -9,8 +9,12 @@ const { request } = require('./http');
 
 const MODELS = [
   { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (schnell, günstig)' },
-  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (genauer)' },
+  { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6 (genauer)' },
+  { id: 'claude-opus-5-6', label: 'Claude Opus 5.6 (am gründlichsten, teurer)' },
 ];
+/** Models offered by earlier versions of Depotwatch -> their successor. */
+const SUCCESSOR = { 'claude-sonnet-5-5': 'claude-sonnet-5-6' };
+const modelId = (m) => SUCCESSOR[m] || m || MODELS[0].id;
 
 async function call(apiKey, body) {
   if (!apiKey) throw new Error('Kein API-Key hinterlegt');
@@ -37,7 +41,7 @@ async function call(apiKey, body) {
   if (!r.ok) {
     const msg = j?.error?.message || `HTTP ${r.status}`;
     if (r.status === 401) throw new Error('Der API-Key wurde abgelehnt. Prüfe ihn in den Einstellungen.');
-    throw new Error('Claude-API: ' + msg);
+    throw Object.assign(new Error('Claude-API: ' + msg), { status: r.status });
   }
   if (!j) throw new Error('Claude-API: unlesbare Antwort');
   return j;
@@ -45,32 +49,46 @@ async function call(apiKey, body) {
 
 /** Free text answer. */
 async function complete({ apiKey, model, prompt, maxTokens = 4000 }) {
-  const j = await call(apiKey, { model: model || MODELS[0].id, max_tokens: maxTokens, messages: [{ role: 'user', content: prompt }] });
+  const j = await call(apiKey, { model: modelId(model), max_tokens: maxTokens, messages: [{ role: 'user', content: prompt }] });
   return (j.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
 }
 
-/**
- * Structured answer. Claude has to answer through a tool whose input follows `schema`,
- * so the API hands back parsed JSON instead of text that might be malformed.
- */
-async function completeJson({ apiKey, model, prompt, schema, maxTokens = 4000 }) {
-  const j = await call(apiKey, {
-    model: model || MODELS[0].id,
-    max_tokens: maxTokens,
-    tools: [{ name: 'antwort', description: 'Gibt das Ergebnis in der verlangten Struktur zurück.', input_schema: schema }],
-    tool_choice: { type: 'tool', name: 'antwort' },
-    messages: [{ role: 'user', content: prompt }],
-  });
-  return readToolAnswer(j);
+/** Structured outputs want every object closed: no keys beyond the listed ones. */
+function strict(schema) {
+  if (Array.isArray(schema)) return schema.map(strict);
+  if (!schema || typeof schema !== 'object') return schema;
+  const out = Object.fromEntries(Object.entries(schema).map(([k, v]) => [k, k === 'enum' || k === 'required' ? v : strict(v)]));
+  if (out.type === 'object') out.additionalProperties = false;
+  return out;
 }
 
-function readToolAnswer(j) {
-  if (j?.stop_reason === 'max_tokens') throw new Error('Antwort von Claude war zu lang und wurde abgeschnitten');
-  const use = (j?.content || []).find((c) => c.type === 'tool_use');
-  if (use && use.input && typeof use.input === 'object') return use.input;
-  const text = (j?.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
-  if (text) return text; // caller parses it tolerantly
+/**
+ * Structured answer following `schema`: the API itself keeps Claude to the format
+ * (structured outputs). Forcing a tool instead is refused by the Sonnet and Opus models.
+ * If the format is refused, the same question goes out once more as plain text with the schema.
+ * @returns {Promise<object|string>} the parsed object, or the text if it could not be parsed
+ */
+async function completeJson({ apiKey, model, prompt, schema, maxTokens = 8000 }) {
+  const body = { model: modelId(model), max_tokens: maxTokens, messages: [{ role: 'user', content: prompt }] };
+  let j;
+  try {
+    j = await call(apiKey, { ...body, output_config: { format: { type: 'json_schema', schema: strict(schema) } } });
+  } catch (e) {
+    if (e.status !== 400) throw e;
+    j = await call(apiKey, { ...body, messages: [{ role: 'user', content: `${prompt}\n\nAntworte ausschließlich mit einem JSON-Objekt nach diesem Schema, ohne Text davor oder danach:\n${JSON.stringify(schema)}` }] });
+  }
+  return readAnswer(j);
+}
+
+function readAnswer(j) {
+  if (j?.stop_reason === 'refusal') throw new Error('Claude hat die Anfrage abgelehnt');
+  const text = (j?.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n').trim();
+  if (text) {
+    try { const o = JSON.parse(text); if (o && typeof o === 'object') return o; } catch { /* the caller reads what is usable */ }
+  }
+  if (j?.stop_reason === 'max_tokens' && !/\}/.test(text)) throw new Error('Antwort von Claude war zu lang und wurde abgeschnitten');
+  if (text) return text;
   throw new Error('Claude hat keine auswertbare Antwort geliefert');
 }
 
-module.exports = { complete, completeJson, readToolAnswer, MODELS };
+module.exports = { complete, completeJson, readAnswer, strict, modelId, MODELS };

@@ -68,7 +68,14 @@ test('engine: calendar, charts, alerts, backup', async () => {
   assert.match(engine.calendarIcs(), /BEGIN:VEVENT/);
 
   const d1 = await engine.chart({ key: 'portfolio', range: '1D' });
-  assert.ok(d1.points.length > 10);
+  // the day runs from midnight to midnight, the line ends now and matches the "Heute" figure
+  const mid = new Date().setHours(0, 0, 0, 0);
+  assert.equal(d1.from, mid);
+  assert.equal(d1.points[0].t, mid);
+  assert.ok(d1.to > Date.now() && d1.points.at(-1).t <= Date.now());
+  const t1 = engine.snapshot().totals;
+  assert.ok(Math.abs(d1.points.at(-1).v - t1.value) < 1e-6);
+  assert.ok(Math.abs(d1.points.at(-1).v - d1.baseline - t1.dayAbs) < 1e-6);
   const y1 = await engine.chart({ key: 'portfolio', range: '1Y' });
   assert.equal(y1.kind, 'history');
   assert.ok(y1.points.length > 100);
@@ -367,4 +374,27 @@ test('engine: update notice and contributions', async () => {
   const c = await engine.contributions('MAX');
   assert.ok(c.rows.length >= 4);
   assert.ok(Math.abs(c.rows.reduce((a, r) => a + r.pp, 0) - c.totalPct) < 1e-6);
+});
+
+test('engine: long charts, contributions and the index comparison end with the current price', async () => {
+  const { engine } = await loaded();
+  await engine.chart({ key: 'portfolio', range: '1M' }); // closes are fetched and kept for the day
+  // later the same day: every price is 5 % higher
+  const up = {};
+  for (const [s, q] of Object.entries(engine.quotes)) if (!/=X$/.test(s)) up[s] = q.price * 1.05;
+  const orig = engine.svc.yahoo.chart;
+  engine.svc = { ...engine.svc, yahoo: { ...engine.svc.yahoo, chart: async (s, r, i) => { const q = await orig(s, r, i); return up[s] ? { ...q, price: up[s], time: Date.now() } : { ...q, time: Date.now() }; } } };
+  await new Promise((r) => setTimeout(r, 5));
+  await engine.refreshQuotes();
+  const t = engine.snapshot().totals;
+  for (const range of ['1M', 'YTD', 'MAX']) {
+    const c = await engine.chart({ key: 'portfolio', range });
+    assert.ok(Math.abs(c.points.at(-1).v - t.value) < 0.01, `${range} ends at ${c.points.at(-1).v}, the depot is worth ${t.value}`);
+  }
+  const one = await engine.chart({ key: 'US67066G1040', range: '1M' });
+  assert.equal(one.points.at(-1).v, up.NVDA);
+  const bench = engine.benchmarkSeries();
+  assert.ok(Math.abs(bench.at(-1)[1] - up[engine.settings.benchmark.symbol]) < 1e-6);
+  const c = await engine.contributions('MAX');
+  assert.ok(Math.abs(c.rows.filter((r) => r.open).length - engine.ledger.open.length) === 0);
 });

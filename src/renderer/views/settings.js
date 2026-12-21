@@ -122,7 +122,7 @@ export function render(root, s, ctx) {
           } }, 'Speichern')),
       h('div', { class: 'form-row' },
         h('label', { class: 'field' }, 'Modell', h('select', { onchange: (e) => save({ claude: { model: e.target.value } }) },
-          [['claude-haiku-5-5', 'Claude Haiku 5.5 (schnell, günstig)'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5 (genauer)']].map(([v, l]) => h('option', { value: v, selected: st.claude.model === v }, l)))),
+          s.claudeModels.map((m) => h('option', { value: m.id, selected: st.claude.model === m.id }, m.label)))),
         h('div', { style: { display: 'grid', gap: '6px' } },
           check('Für das Radar nutzen', st.radar.useClaude !== false, (v) => ({ radar: { useClaude: v } })),
           check('Für Kalender-Notizen nutzen', st.calendar.useClaude !== false, (v) => ({ calendar: { useClaude: v } })))),

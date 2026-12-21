@@ -28,6 +28,15 @@ const DEVIL_SCHEMA = {
 };
 
 module.exports = {
+  /** The same kind of request the radar sends, so the test covers the key and the chosen model. */
+  async testClaude() {
+    const r = await this.svc.claude.completeJson({
+      apiKey: this.secrets.getApiKey(), model: this.settings.claude.model, prompt: 'Setze ok auf true.',
+      schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] },
+    });
+    return Boolean(r);
+  },
+
   // ------------------------------------------------------------------ behaviour
   async behaviorReport() {
     const txs = this.txs.filter((t) => !this.settings.account || t.account === this.settings.account);
@@ -263,7 +272,7 @@ Gib das Ergebnis in dieser Form zurück:
 {"gegenargumente":[{"titel":"…","begruendung":"…","fruehwarnzeichen":"…"}],"killkriterien":[{"kriterium":"…","messbar":true,"vorschlag":"…"}],"fehlende_risiken":["…"],"fragen":["…"]}`;
     let text;
     try {
-      text = await this.svc.claude.completeJson({ apiKey, model: this.settings.claude.model, prompt, maxTokens: 3000, schema: DEVIL_SCHEMA });
+      text = await this.svc.claude.completeJson({ apiKey, model: this.settings.claude.model, prompt, schema: DEVIL_SCHEMA });
       this.health.claude = { ok: true, at: Date.now(), msg: 'Advocatus Diaboli' };
     } catch (e) {
       this.health.claude = { ok: false, at: Date.now(), msg: String(e.message || e) };
@@ -296,8 +305,8 @@ Gib das Ergebnis in dieser Form zurück:
       ['news', 'Schlagzeilen (Google News)', async () => `${(await this.svc.news.headlines('DAX', { lang: 'de' })).length} Schlagzeilen zu „DAX“`],
       ['claude', 'Claude (optional)', async () => {
         if (!apiKey) return null;
-        const t = await this.svc.claude.complete({ apiKey, model: this.settings.claude.model, prompt: 'Antworte nur mit dem Wort: ok', maxTokens: 10 });
-        return /ok/i.test(t) ? 'Der API-Key funktioniert' : 'Antwort erhalten';
+        await this.testClaude();
+        return 'API-Key und gewähltes Modell funktionieren';
       }],
     ];
     const results = await Promise.all(tests.map(async ([id, label, fn]) => {

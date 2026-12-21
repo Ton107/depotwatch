@@ -78,7 +78,7 @@ function buildLedger(transactions, opts = {}) {
         p.shares += tx.shares;
         p.cost += cost;
         p.invested += cost;
-        p.lots.push({ date: tx.date, shares: tx.shares, costPerShare: tx.shares ? cost / tx.shares : 0 });
+        p.lots.push({ date: tx.date, shares: tx.shares, costPerShare: tx.shares ? cost / tx.shares : 0, ...(tx.type === 'TRANSFER_IN' ? { moved: true } : {}) });
         p.firstBuy ||= tx.date;
         p.trades.push({ id: tx.id, date: tx.date, type: tx.type, shares: tx.shares, price: tx.price, amount: tx.amount, fee: tx.fee });
         if (tx.type === 'BUY') { y.buys += tx.amount + tx.fee; addFlow(tx.date, tx.amount + tx.fee); }

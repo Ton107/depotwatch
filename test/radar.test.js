@@ -90,9 +90,31 @@ test('parseTagAnswer: a broken answer is salvaged item by item instead of failin
   assert.throws(() => parseTagAnswer('kein JSON hier', ['A1']), /kein JSON/);
 });
 
-test('claude service: structured answer is read from the tool call', () => {
-  const { readToolAnswer } = require('../src/services/claude');
-  assert.deepEqual(readToolAnswer({ stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'antwort', input: { tags: [] } }] }), { tags: [] });
-  assert.throws(() => readToolAnswer({ stop_reason: 'max_tokens', content: [] }), /abgeschnitten/);
-  assert.equal(readToolAnswer({ content: [{ type: 'text', text: '{"tags":[]}' }] }), '{"tags":[]}');
+test('claude service: structured answer, format refused, old model names', async () => {
+  const claude = require('../src/services/claude');
+  assert.deepEqual(claude.readAnswer({ stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: '{"tags":[]}' }] }), { tags: [] });
+  assert.throws(() => claude.readAnswer({ stop_reason: 'max_tokens', content: [] }), /abgeschnitten/);
+  assert.throws(() => claude.readAnswer({ stop_reason: 'refusal', content: [] }), /abgelehnt/);
+  assert.equal(typeof claude.readAnswer({ stop_reason: 'max_tokens', content: [{ type: 'text', text: '{"tags":[{"id":"A1"},{"id"' }] }), 'string', 'usable parts are left to the caller');
+  assert.equal(claude.strict({ type: 'object', properties: { a: { type: 'array', items: { type: 'object', properties: {} } } } }).properties.a.items.additionalProperties, false);
+  assert.equal(claude.modelId('claude-sonnet-5-5'), 'claude-sonnet-5-6');
+  assert.ok(claude.MODELS.some((m) => m.id === claude.modelId()));
+
+  // what really goes over the wire: no forced tool, and a plain retry when the format is refused
+  const seen = [];
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    const body = JSON.parse(opts.body);
+    seen.push(body);
+    const bad = Boolean(body.output_config);
+    const data = bad ? { error: { message: 'output_config: not supported' } } : { stop_reason: 'end_turn', content: [{ type: 'text', text: '```json\n{"ok":true}\n```' }] };
+    return new Response(JSON.stringify(data), { status: bad ? 400 : 200 });
+  };
+  try {
+    const r = await claude.completeJson({ apiKey: 'k', model: 'claude-sonnet-5-6', prompt: 'x', schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] } });
+    assert.match(typeof r === 'string' ? r : JSON.stringify(r), /"ok":true/);
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0].output_config.format.type, 'json_schema');
+    assert.ok(seen.every((b) => !b.tool_choice));
+  } finally { globalThis.fetch = orig; }
 });

@@ -3,6 +3,7 @@ import { lineChart } from './chart.js';
 import { money, pct, price, cls } from './format.js';
 import { api } from './api.js';
 import { seg, toast } from './ui.js';
+import { dietz, chain, span, perYear } from './measure.js';
 
 const prefs = new Map();   // key -> { range, mode, compare: [keys], bench, events, trades }
 const cache = new Map();   // key|range -> { at, data }
@@ -16,7 +17,7 @@ const MAX_COMPARE = 6;
 async function load(key, range) {
   const k = key + '|' + range;
   const c = cache.get(k);
-  const ttl = range === '1D' ? 60e3 : range === '1W' ? 5 * 60e3 : 15 * 60e3;
+  const ttl = range === '1D' ? 60e3 : 5 * 60e3;
   if (c && Date.now() - c.at < ttl) return c.data;
   const data = await api.chart({ key, range });
   cache.set(k, { at: Date.now(), data });
@@ -68,6 +69,7 @@ export function chartCard(o) {
   let openEvent = -1;
   let showAllEvents = false;
   let showNote = false;
+  let shown = '';           // period on screen: refreshing it does not blank the chart
 
   const isHistory = () => !['1D', '1W'].includes(p.range);
 
@@ -194,17 +196,24 @@ export function chartCard(o) {
 
   async function refresh() {
     const my = ++seq;
-    chart.loading();
-    change.textContent = '';
-    sub.textContent = '';
-    legend.replaceChildren();
-    toggles.replaceChildren();
-    eventList.replaceChildren();
-    note.textContent = '';
+    const same = shown === p.range && current;
+    if (!same) {
+      chart.loading();
+      change.textContent = '';
+      sub.textContent = '';
+      legend.replaceChildren();
+      toggles.replaceChildren();
+      eventList.replaceChildren();
+      note.textContent = '';
+    }
     let d;
-    try { d = await load(o.key, p.range); } catch (e) { chart.loading('Chart konnte nicht geladen werden: ' + (e.message || e)); return; }
+    try { d = await load(o.key, p.range); } catch (e) {
+      if (my === seq && !same) chart.loading('Chart konnte nicht geladen werden: ' + (e.message || e));
+      return; // a failed refresh keeps what is on screen
+    }
     if (my !== seq) return;
-    current = { d, events: null, overlays: {} };
+    current = { d, events: same ? current.events : null, overlays: same ? current.overlays : {} };
+    shown = p.range;
     if (isDepot && p.compare.length) await loadOverlays();
     if (my !== seq) return;
     draw();
@@ -223,6 +232,12 @@ export function chartCard(o) {
     const when = (t) => p.range === '1D' ? new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
       : p.range === '1W' ? new Date(t).toLocaleString('de-DE', { weekday: 'short', hour: '2-digit', minute: '2-digit' })
         : new Date(t).toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' });
+
+    const today = p.range === '1D';
+    const measureKey = `${p.range}|${p.mode}`;
+    const domain = today && d.from && d.to ? [d.from, d.to] : undefined;
+    /** Heading of a measured range: "9:15 bis 13:40 · 4 Std. 25 Min." */
+    const between = (i, j) => (today ? `${when(pts[i].t)} bis ${when(pts[j].t)} Uhr · ${span(pts[j].t - pts[i].t, true)}` : `${when(pts[i].t)} bis ${when(pts[j].t)} · ${span(pts[j].t - pts[i].t, p.range === '1W')}`);
 
     // key events and own trades (history ranges)
     const evs = p.events && isHistory() ? (current.events?.events || []) : [];
@@ -263,7 +278,17 @@ export function chartCard(o) {
         hasB ? h('span', null, h('i', { class: 'dash', style: { background: 'var(--accent)' } }), d.benchName) : null,
         ...ovs.map((ov) => h('span', null, h('i', { style: { background: colors[ov.key] } }), `${ov.name} ${ov.sinceBuy ? `seit Kauf ${dayLabel(ov.start, { day: 'numeric', month: 'short', year: '2-digit' })}` : `seit ${dayLabel(ov.start, { day: 'numeric', month: 'short', year: '2-digit' })}`}`)));
       chart.set({
-        series, events, trades, onEvent,
+        series, events, trades, onEvent, measureKey,
+        measure: (i, j) => {
+          const r = chain(pts[i].r, pts[j].r);
+          const y = perYear(r, pts[j].t - pts[i].t);
+          const b = hasB && Number.isFinite(pts[i].b) && Number.isFinite(pts[j].b) ? chain(pts[i].b, pts[j].b) : undefined;
+          return { tone: r >= 0 ? 'up' : 'down', lines: [pct(r),
+            { text: `Depot${y === undefined ? '' : `, ${pct(y, { decimals: 1 })} pro Jahr`}`, color: depotColor },
+            ...(b === undefined ? [] : [{ text: `${d.benchName} ${pct(b)}`, color: 'var(--accent)' }]),
+            ...ovs.map((ov) => { const a = at(ov, pts[i].t), z = at(ov, pts[j].t); return a === undefined || z === undefined ? null : { text: `${ov.name} ${pct(chain(a, z))}`, color: colors[ov.key] }; }).filter(Boolean),
+            between(i, j)] };
+        },
         baseline: 0,
         yFmt: (v) => pct(v, { decimals: v && Math.abs(v) < 10 ? 1 : 0 }),
         xFmt,
@@ -283,22 +308,17 @@ export function chartCard(o) {
       const gainAt = (i) => (isHist ? pts[i].v - first - (pts[i].n || 0) : pts[i].v - first);
       // percent on the money actually at work (Modified Dietz): start value plus each deposit,
       // weighted by how long it was invested. Same sign as the gain in euro.
-      const relAt = (i) => {
-        if (!isHist) return first ? (pts[i].v / first - 1) * 100 : 0;
-        const T = pts[i].t - pts[0].t;
-        let capital = first;
-        for (let j = 1; j <= i; j++) {
-          const f = (pts[j].n || 0) - (pts[j - 1].n || 0);
-          if (f) capital += f * (T > 0 ? (pts[i].t - pts[j].t) / T : 0);
-        }
-        return capital > 0 ? (gainAt(i) / capital) * 100 : 0;
-      };
+      const relAt = (i) => (isHist ? dietz(pts, 0, i).pct : first ? (pts[i].v / first - 1) * 100 : 0);
       const diff = gainAt(pts.length - 1);
       const rel = relAt(pts.length - 1);
       const isPrice = d.kind === 'price';
       change.textContent = isPrice ? `${pct(rel)}` : `${money(diff, cur, { sign: true })} · ${pct(rel)}`;
       change.className = 'chg ' + cls(diff);
       sub.textContent = isPrice ? `Kurs ${price(last, cur)}` : `Wert ${money(last, cur)}`;
+      if (d.session) {
+        const s = d.session;
+        sub.textContent += ` · heute noch kein Handel, zuletzt ${dayLabel(s.day, { weekday: 'short', day: 'numeric', month: 'short' })}: ${isPrice ? '' : money(s.abs, cur, { sign: true }) + ' · '}${pct(s.pct)}`;
+      }
       const color = diff >= 0 ? 'var(--up)' : 'var(--down)';
       const series = [{ points: pts.map((x) => ({ t: x.t, v: x.v })), color, area: true }];
       if (isHist) {
@@ -306,18 +326,29 @@ export function chartCard(o) {
         legend.replaceChildren(h('span', null, h('i', { style: { background: color } }), 'Depotwert'), h('span', null, h('i', { class: 'dash', style: { background: 'var(--mute)' } }), 'Einstand'));
       }
       chart.set({
-        series, events, trades, onEvent,
+        series, events, trades, onEvent, measureKey, domain,
+        measure: (i, j) => {
+          const m = isHist ? dietz(pts, i, j) : { gain: pts[j].v - pts[i].v, flow: 0, pct: pts[i].v ? (pts[j].v / pts[i].v - 1) * 100 : 0 };
+          const y = isPrice ? perYear(m.pct, pts[j].t - pts[i].t) : undefined;
+          return { tone: m.gain >= 0 ? 'up' : 'down', lines: [
+            `${pct(m.pct)} · ${isPrice ? (m.gain >= 0 ? '+' : '−') + price(Math.abs(m.gain), cur) : money(m.gain, cur, { sign: true })}`,
+            isPrice ? `Kurs ${price(pts[i].v, cur)} → ${price(pts[j].v, cur)}` : `Wert ${money(pts[i].v, cur, { decimals: 0 })} → ${money(pts[j].v, cur, { decimals: 0 })}`,
+            ...(Math.abs(m.flow) >= 1 ? [m.flow > 0 ? `dazwischen neu investiert ${money(m.flow, cur, { decimals: 0 })}` : `dazwischen verkauft ${money(-m.flow, cur, { decimals: 0 })}`] : []),
+            ...(y === undefined ? [] : [`${pct(y, { decimals: 1 })} pro Jahr`]),
+            between(i, j)] };
+        },
         baseline: isHist ? undefined : first,
         markers: d.markers || [],
         yFmt: (v) => isPrice ? price(v, cur) : money(v, cur, { decimals: 0 }),
         xFmt,
         tip: (i, x) => [when(x.t), isPrice ? price(x.v, cur) : money(x.v, cur),
-          isHist ? `Gewinn ${money(gainAt(i), cur, { sign: true })} · ${pct(relAt(i))} aufs eingesetzte Geld` : `${pct(relAt(i))} im Zeitraum`,
+          isHist ? `Gewinn ${money(gainAt(i), cur, { sign: true })} · ${pct(relAt(i))} aufs eingesetzte Geld` : `${pct(relAt(i))} ${today ? 'seit 0 Uhr' : 'im Zeitraum'}`,
           ...(isHist && pts[i].n >= 1 ? [`neu investiert ${money(pts[i].n, cur)}`] : isHist && pts[i].n <= -1 ? [`mehr verkauft als gekauft ${money(-pts[i].n, cur)}`] : []),
           ...(isHist && Number.isFinite(pts[i].inv) ? [`Einstand ${money(pts[i].inv, cur)}`] : [])],
       });
       note.textContent = [isHist ? 'Gewinn ohne neu investiertes Geld, Prozent bezogen auf das eingesetzte Geld. Die zeitgewichtete Rendite und den Vergleich mit Einzelwerten gibt es unter „Rendite“.' : d.note, d.unpriced?.length ? `Ohne Kursdaten, zum Einstand bewertet: ${d.unpriced.join(', ')}.` : ''].filter(Boolean).join(' ');
     }
+    note.textContent = [note.textContent, 'Im Chart mit gedrückter Maustaste von einem Punkt zum anderen ziehen zeigt die Entwicklung dazwischen. Ein Klick entfernt die Messung.'].filter(Boolean).join(' ');
     renderEventList(evs);
   }
 

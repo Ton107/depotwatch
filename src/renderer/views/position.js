@@ -55,7 +55,7 @@ export function render(root, s, ctx) {
   if (p) {
     root.append(h('div', { class: 'kpis' },
       kpi('Wert', money(p.value, B), `${num(p.shares, 6)} Stück · ${pct(p.weight, { sign: false, decimals: 1 })} des Depots`),
-      kpi('Heute', p.priced ? pct(p.dayPct) : '–', p.priced ? money(p.dayAbs, B, { sign: true }) : 'kein Kurs', cls(p.dayAbs)),
+      kpi('Heute', p.priced ? pct(p.dayPct) : '–', !p.priced ? 'kein Kurs' : p.quoteTime && p.quoteTime < new Date().setHours(0, 0, 0, 0) ? 'heute noch kein Handel' : money(p.dayAbs, B, { sign: true }), cls(p.dayAbs)),
       kpi('Seit Kauf', pct(p.unrealPct), money(p.unreal, B, { sign: true }), cls(p.unreal)),
       kpi('Ø Einstand', price(p.avgCost, B), `gesamt ${money(p.cost, B)}${s.settings.includeFees ? ' inkl. Gebühren' : ''}`),
       p.bench

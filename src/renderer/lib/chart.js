@@ -14,6 +14,10 @@ import { h, clear } from './dom.js';
  *   series[].label: direct label at the end of a line
  *   tip lines may be strings or { text, color }
  *   xFmt: t => string,
+ *   domain: [from, to]   time axis with fixed ends (the day chart); the line may end earlier
+ *   measure: (i, j) => ({ tone: 'up'|'down', lines: [...] })   text for the range between two
+ *     points, picked by dragging across the chart; a click or Escape removes it
+ *   measureKey: string   the picked range survives redraws as long as this stays the same
  *   empty: 'text when there are no points'
  * })
  */
@@ -22,9 +26,14 @@ export function lineChart(box) {
   const svg = h('svg:svg', { role: 'img', 'aria-label': 'Chart' });
   const tip = h('div', { class: 'tip', hidden: true });
   const empty = h('div', { class: 'empty', hidden: true });
-  box.append(svg, tip, empty);
+  const readout = h('div', { class: 'measure', hidden: true });
+  let measureKey;
+  box.append(svg, readout, tip, empty);
   let cfg = null;
   let geo = null;
+  let sel = null;    // picked range { a, b } as times
+  let readoutBelow = false;
+  let drag = null;   // while the button is down { i, x, moved }
 
   const S = (tag, attrs, style) => {
     const el = h('svg:' + tag, attrs);
@@ -35,6 +44,7 @@ export function lineChart(box) {
   function draw() {
     clear(svg);
     tip.hidden = true;
+    readout.hidden = true;
     const series = (cfg?.series || []).filter((s) => s.points && s.points.length > 1);
     if (!series.length) { empty.hidden = false; empty.textContent = cfg?.empty || 'Keine Daten'; geo = null; return; }
     empty.hidden = true;
@@ -53,7 +63,9 @@ export function lineChart(box) {
     lo -= padV; hi += padV;
     // index-based x for the main series keeps gaps (nights, weekends) out of the picture
     const n = main.length;
-    const X = (i) => padL + (i / (n - 1)) * (W - padL - padR);
+    const dom = cfg.domain && cfg.domain[1] > cfg.domain[0] ? cfg.domain : null;
+    const XT = dom ? (t) => padL + Math.max(0, Math.min(1, (t - dom[0]) / (dom[1] - dom[0]))) * (W - padL - padR) : null;
+    const X = dom ? (i) => XT(main[i].t) : (i) => padL + (i / (n - 1)) * (W - padL - padR);
     const Y = (v) => padT + ((hi - v) / (hi - lo)) * (H - padT - padB);
     const idxOf = (t) => {
       let a = 0, b = n - 1;
@@ -154,20 +166,81 @@ export function lineChart(box) {
     // x labels
     const xf = cfg.xFmt || ((t) => new Date(t).toLocaleDateString('de-DE'));
     const lab = (x, t, anchor) => { const e = S('text', { x, y: H - 4, 'font-size': 11, 'text-anchor': anchor }, { fill: 'var(--mute)' }); e.textContent = xf(t); svg.append(e); };
-    lab(padL, t0, 'start');
-    lab((W - padR + padL) / 2, main[Math.floor(n / 2)].t, 'middle');
-    lab(W - padR, t1, 'end');
+    if (dom) {
+      for (const hour of [0, 6, 12, 18, 24]) {
+        const t = new Date(dom[0]).setHours(hour, 0, 0, 0);
+        const e = S('text', { x: XT(t), y: H - 4, 'font-size': 11, 'text-anchor': hour === 0 ? 'start' : hour === 24 ? 'end' : 'middle' }, { fill: 'var(--mute)' });
+        e.textContent = `${String(hour).padStart(2, '0')}:00`;
+        svg.append(e);
+      }
+      // where the day stands right now
+      const ex = X(n - 1), ey = Y(main[n - 1].v);
+      svg.append(S('circle', { cx: ex, cy: ey, r: 8 }, { fill: series[0].color, opacity: 0.18 }), S('circle', { cx: ex, cy: ey, r: 3.5 }, { fill: series[0].color }));
+    } else {
+      lab(padL, t0, 'start');
+      lab((W - padR + padL) / 2, main[Math.floor(n / 2)].t, 'middle');
+      lab(W - padR, t1, 'end');
+    }
 
     const vline = S('line', { y1: padT, y2: H - padB }, { stroke: 'var(--mute)', strokeWidth: 1, opacity: 0 });
     const dot = S('circle', { r: 4 }, { fill: series[0].color, opacity: 0 });
-    svg.append(vline, dot);
-    geo = { X, Y, n, main, W, H, padT, padB, padL, padR, vline, dot, series, idxOf, tradeGeo, eventGeo };
+    const band = S('g', { 'pointer-events': 'none' });
+    svg.append(band, vline, dot);
+    // which point of the main line belongs to a position on the axis
+    const indexAt = (x) => (dom ? idxOf(dom[0] + ((x - padL) / (W - padL - padR)) * (dom[1] - dom[0]))
+      : Math.max(0, Math.min(n - 1, Math.round(((x - padL) / (W - padL - padR)) * (n - 1)))));
+    geo = { band, indexAt, X, Y, n, main, W, H, padT, padB, padL, padR, vline, dot, series, idxOf, tradeGeo, eventGeo };
+    drawRange();
+  }
+
+  /** The picked range: tinted band, both end points and the difference above them. */
+  function drawRange() {
+    if (!geo) return;
+    clear(geo.band);
+    readout.hidden = true;
+    if (!sel || !cfg.measure) return;
+    let i = geo.idxOf(sel.a), j = geo.idxOf(sel.b);
+    if (i > j) [i, j] = [j, i];
+    if (i === j) return;
+    const m = cfg.measure(i, j);
+    const color = m.tone === 'down' ? 'var(--down)' : 'var(--up)';
+    const x1 = geo.X(i), x2 = geo.X(j), bottom = geo.H - geo.padB;
+    geo.band.append(S('rect', { x: x1, y: geo.padT, width: Math.max(1, x2 - x1), height: bottom - geo.padT }, { fill: color, opacity: 0.1 }));
+    for (const k of [i, j]) {
+      const x = geo.X(k), y = geo.Y(geo.main[k].v);
+      geo.band.append(S('line', { x1: x, x2: x, y1: geo.padT, y2: bottom }, { stroke: color, strokeWidth: 1.2 }));
+      geo.band.append(S('circle', { cx: x, cy: y, r: 4.5 }, { fill: color, stroke: 'var(--panel)', strokeWidth: 2 }));
+    }
+    fillLines(readout, m.lines);
+    readout.hidden = false;
+    readout.style.setProperty('--tone', color);
+    const w = readout.offsetWidth, full = box.clientWidth || geo.W;
+    const left = Math.max(0, Math.min(full - w, ((x1 + x2) / 2 / geo.W) * full - w / 2));
+    readout.style.left = left + 'px';
+    // above or below the lines, wherever there is more room under the readout
+    const k = geo.W / full;
+    let high = Infinity, low = -Infinity;
+    geo.series.forEach((ser, si) => ser.points.forEach((p, q) => {
+      if (!Number.isFinite(p.v)) return;
+      const x = si === 0 ? geo.X(q) : geo.X(geo.idxOf(p.t));
+      if (x >= left * k - 4 && x <= (left + w) * k + 4) { const y = geo.Y(p.v); high = Math.min(high, y); low = Math.max(low, y); }
+    }));
+    const below = high - geo.padT < readout.offsetHeight + 6 && bottom - low > high - geo.padT;
+    readout.style.top = below ? 'auto' : '4px';
+    readout.style.bottom = below ? geo.H - bottom + 6 + 'px' : 'auto';
+    readoutBelow = below;
+  }
+
+  function clearRange() { if (sel) { sel = null; drawRange(); } }
+
+  function fillLines(el, lines) {
+    clear(el);
+    const line = (l) => (l && typeof l === 'object' ? h('div', null, l.color ? h('i', { class: 'tip-dot', style: { background: l.color } }) : null, l.text) : h('div', null, l));
+    el.append(h('b', null, typeof lines[0] === 'object' ? lines[0].text : lines[0]), ...lines.slice(1).map(line));
   }
 
   const showTip = (lines, px, r, below) => {
-    clear(tip);
-    const line = (l) => (l && typeof l === 'object' ? h('div', null, l.color ? h('i', { class: 'tip-dot', style: { background: l.color } }) : null, l.text) : h('div', null, l));
-    tip.append(h('b', null, typeof lines[0] === 'object' ? lines[0].text : lines[0]), ...lines.slice(1).map(line));
+    fillLines(tip, lines);
     tip.hidden = false;
     tip.classList.toggle('low', Boolean(below));
     const tw = tip.offsetWidth;
@@ -178,7 +251,18 @@ export function lineChart(box) {
     const r = svg.getBoundingClientRect();
     const x = ((e.clientX - r.left) / r.width) * geo.W;
     const y = ((e.clientY - r.top) / r.height) * geo.H;
-    svg.style.cursor = '';
+    if (drag) {
+      if (Math.abs(x - drag.x) > 4) drag.moved = true;
+      if (drag.moved) {
+        sel = { a: geo.main[drag.i].t, b: geo.main[geo.indexAt(x)].t };
+        tip.hidden = true;
+        geo.vline.style.opacity = 0;
+        geo.dot.style.opacity = 0;
+        drawRange();
+      }
+      return;
+    }
+    svg.style.cursor = cfg.measure && inPlot(y) ? 'crosshair' : '';
     // the lanes: own trades above, key events below
     const lane = y < geo.padT ? geo.tradeGeo : y > geo.H - geo.padB + 2 ? geo.eventGeo : null;
     if (lane && lane.length) {
@@ -193,13 +277,35 @@ export function lineChart(box) {
         return;
       }
     }
-    const i = Math.max(0, Math.min(geo.n - 1, Math.round(((x - geo.padL) / (geo.W - geo.padL - geo.padR)) * (geo.n - 1))));
+    const i = geo.indexAt(x);
     const p = geo.main[i];
     const px = geo.X(i), py = geo.Y(p.v);
     geo.vline.setAttribute('x1', px); geo.vline.setAttribute('x2', px); geo.vline.style.opacity = 0.35;
     geo.dot.setAttribute('cx', px); geo.dot.setAttribute('cy', py); geo.dot.style.opacity = 1;
-    showTip(cfg.tip ? cfg.tip(i, p) : [String(p.v)], px, r, false);
+    // next to a measured range the readout sits on top, so the tooltip moves down
+    showTip(cfg.tip ? cfg.tip(i, p) : [String(p.v)], px, r, !readout.hidden && !readoutBelow);
   });
+  const inPlot = (y) => y >= geo.padT - 4 && y <= geo.H - geo.padB + 2;
+  svg.addEventListener('pointerdown', (e) => {
+    if (!geo || !cfg.measure || e.button !== 0) return;
+    const r = svg.getBoundingClientRect();
+    const x = ((e.clientX - r.left) / r.width) * geo.W;
+    const y = ((e.clientY - r.top) / r.height) * geo.H;
+    if (!inPlot(y)) return;
+    e.preventDefault(); // no text selection while dragging
+    drag = { i: geo.indexAt(x), x, moved: false };
+    svg.setPointerCapture(e.pointerId);
+  });
+  const endDrag = (e) => {
+    if (!drag) return;
+    if (!drag.moved) clearRange(); // a plain click removes the range
+    drag = null;
+    if (svg.hasPointerCapture?.(e.pointerId)) svg.releasePointerCapture(e.pointerId);
+  };
+  svg.addEventListener('pointerup', endDrag);
+  svg.addEventListener('pointercancel', () => { drag = null; });
+  const onKey = (e) => { if (e.key === 'Escape') clearRange(); };
+  document.addEventListener('keydown', onKey);
   svg.addEventListener('pointerleave', () => {
     if (!geo) return;
     tip.hidden = true;
@@ -211,8 +317,8 @@ export function lineChart(box) {
   ro.observe(box);
 
   return {
-    set(c) { cfg = c; draw(); },
-    loading(text = 'Lädt …') { cfg = null; clear(svg); geo = null; empty.hidden = false; empty.textContent = text; },
-    destroy() { ro.disconnect(); },
+    set(c) { if (!cfg || c.measureKey !== measureKey) sel = null; measureKey = c.measureKey; cfg = c; draw(); },
+    loading(text = 'Lädt …') { cfg = null; sel = null; clear(svg); geo = null; readout.hidden = true; tip.hidden = true; empty.hidden = false; empty.textContent = text; },
+    destroy() { ro.disconnect(); document.removeEventListener('keydown', onKey); },
   };
 }

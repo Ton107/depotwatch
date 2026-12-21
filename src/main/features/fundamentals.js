@@ -8,6 +8,7 @@ const F = require('../../core/fundamentals');
 const { tradingViewCandidates } = require('../../core/symbols');
 const cal = require('../../core/calendar');
 const K = require('../../core/killcheck');
+const { extractJson } = require('../../core/radar');
 
 const FRESH = 12 * 3600e3;          // company figures
 const PEERS_FRESH = 7 * 864e5;      // industry medians
@@ -216,8 +217,8 @@ Regeln: Deutsch, sachlich, kurz. Nutze nur die Zahlen und Schlagzeilen oben, erf
 - ausblick: was über die nächsten Quartale bekannt ist (Erwartungen der Analysten, ggf. Prognose aus den Schlagzeilen), oder "Dazu liegen keine Angaben vor."
 - these: zu jeder Kennzahl und jedem Kill-Kriterium der These ein kurzer Satz, ob die Zahlen sie berühren; leer, wenn es keine These gibt.
 - fragen: zwei bis drei Fragen, die sich der Anleger jetzt stellen sollte.`;
-    const answer = await this.svc.claude.completeJson({ apiKey, model: this.settings.claude?.model, prompt, schema: SUMMARY_SCHEMA, maxTokens: 1500 });
-    const j = typeof answer === 'object' ? answer : {};
+    const answer = await this.svc.claude.completeJson({ apiKey, model: this.settings.claude?.model, prompt, schema: SUMMARY_SCHEMA });
+    const j = extractJson(answer);
     const str = (x, n) => String(x || '').trim().slice(0, n);
     const arr = (x, k, n) => (Array.isArray(x) ? x : []).map((v) => str(v, n)).filter(Boolean).slice(0, k);
     const summary = { at: Date.now(), kurzfazit: str(j.kurzfazit, 500), punkte: arr(j.punkte, 6, 300), ausblick: str(j.ausblick, 500), these: arr(j.these, 10, 300), fragen: arr(j.fragen, 4, 250) };

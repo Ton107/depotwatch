@@ -11,7 +11,6 @@ const { Secrets } = require('./secrets');
 const { Engine } = require('./engine');
 const { TrayController } = require('./tray');
 const services = require('../services');
-const claude = require('../services/claude');
 const { makeTranches } = require('../core/tranches');
 const { QUESTIONS, PROFILES } = require('../core/targets');
 const { CLASSES } = require('../core/risk');
@@ -306,10 +305,7 @@ const API = {
   providerUsage: () => engine.providerUsage(),
   checkUpdate: () => engine.checkUpdate({ force: true }),
   skipUpdate: (v) => engine.skipUpdate(v),
-  testApiKey: async () => {
-    const text = await claude.complete({ apiKey: secrets.getApiKey(), model: engine.settings.claude.model, prompt: 'Antworte nur mit dem Wort: ok', maxTokens: 10 });
-    return /ok/i.test(text);
-  },
+  testApiKey: () => engine.testClaude(),
   exportPositions: () => saveDialog(`depotwatch-positionen-${stamp()}.csv`, [{ name: 'CSV', extensions: ['csv'] }], '\ufeff' + engine.positionsCsv()),
   exportTransactions: () => saveDialog(`depotwatch-buchungen-${stamp()}.csv`, [{ name: 'CSV', extensions: ['csv'] }], '\ufeff' + engine.transactionsCsv()),
   backup: () => saveDialog(`depotwatch-sicherung-${stamp()}.json`, [{ name: 'Depotwatch-Sicherung', extensions: ['json'] }], engine.backup()),

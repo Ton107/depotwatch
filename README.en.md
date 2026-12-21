@@ -21,7 +21,7 @@
 - **An investment thesis per position, with templates** for quality compounders, growth, cyclicals, turnarounds, dividends, ETFs, speculation and crypto: guiding questions, kill criteria and KPIs to click. After each earnings release Depotwatch reminds you to write a short review.
 - **Honest performance since purchase:** cost basis including fees, realized gains (FIFO), dividends, time-weighted return, and a benchmark check per position: *would the same money in the MSCI World be worth more today?*
 - **A rule-based news radar:** *Re-evaluate* appears only for severe events (profit warning, fraud, break-up, capital increase …), not for price targets or market noise.
-- **Charts that explain themselves:** the few days that really moved your depot, with their cause (earnings, rate decisions, inflation data, a market-wide move) and which positions drove them; your buys and sells on the time axis; any position laid over the depot's return since its first purchase.
+- **Charts that explain themselves:** the few days that really moved your depot, with their cause (earnings, rate decisions, inflation data, a market-wide move) and which positions drove them; your buys and sells on the time axis; any position laid over the depot's return since its first purchase. Drag across a chart to measure the change between two points.
 - **More:** tranche plans, earnings dates with estimates and surprises, a weekly review, risk figures and stress tests, a behaviour mirror (disposition effect, sales in hindsight, fees), a year-end tax-allowance optimizer for Germany, an annual report as PDF, quick search (⌘K), auto-import of Trade Republic exports from the Downloads folder, CSV export, JSON backup, light and dark themes.
 
 ## Install

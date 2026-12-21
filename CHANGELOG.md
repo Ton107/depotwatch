@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.6.0 – 2026-12-22
+
+### Neu
+
+- **Messen im Chart:** Mit gedrückter Maustaste von einem Punkt zum anderen ziehen zeigt die Entwicklung dazwischen in Prozent und Euro, mit Zeitraum. Geht in jedem Chart und Zeitraum. Geld, das du dazwischen eingezahlt hast, zählt nicht als Gewinn; unter „Rendite“ stehen Index und verglichene Einzelwerte für denselben Abschnitt daneben. Ein Klick oder Escape entfernt die Messung.
+- **Claude-Modelle:** Sonnet 5.6 (ersetzt 5.5) und Opus 5.6 stehen zur Auswahl.
+
+### Geändert
+
+- **Tageschart von 0 bis 24 Uhr:** Er zeigt nur noch den heutigen Tag, die Linie endet jetzt. Vorher legte er die letzten Sitzungen aller Börsen übereinander und mischte so gestern und heute.
+- **„Heute“ beginnt überall um 0 Uhr**, auch in den Kacheln, Tabellen, Alarmen und der Menüleiste. Vor der Öffnung und am Wochenende steht der letzte Handelstag daneben.
+- Heute gekaufte Stücke zählen ab ihrem Kaufpreis, die Kursbewegung davor nicht mehr als dein Gewinn. Fremdwährungen rechnet der Tageschart mit dem Wechselkurs der jeweiligen Uhrzeit um.
+- Charts aktualisieren sich, ohne kurz zu verschwinden.
+
+### Behoben
+
+- **Charts ab „1M“, der Renditebeitrag und der Vergleich mit dem Index** behielten den Kurs vom ersten Abruf des Tages. Sie enden jetzt mit dem aktuellen Kurs und passen zum Depotwert.
+- „7 Tage“, „30 Tage“ und „Seit Jahresbeginn“ zählten den letzten Handelstag nach Mitternacht und am Wochenende doppelt.
+- **Claude mit Sonnet:** Seit 1.3.1 lehnte die API die Anfragen dieses Modells ab, das Radar fiel auf die Schlüsselwort-Regeln zurück. Depotwatch nutzt jetzt strukturierte Ausgaben, die alle Modelle können. „Verbindung testen“ prüft das gewählte Modell mit.
+- Bitcoin und andere Werte, die rund um die Uhr laufen, messen „Heute“ ab Mitternacht deiner Zeit statt ab Mitternacht UTC.
+- Die Mitteilung „Starke Tagesbewegung“ konnte nach Mitternacht für den Vortag noch einmal kommen.
+
 ## 1.5.0 – 2026-12-21
 
 ### Neu

@@ -42,7 +42,7 @@ Die meisten Depot-Apps zeigen dir vor allem eins: wie sich die Kurse heute beweg
 | **Import** | Trade-Republic-Transaktionsexport (CSV), allgemeine Buchungslisten (deutsch oder englisch, `;` oder `,`), Bestandslisten, Erfassung von Hand. Auf Wunsch automatisch aus dem Downloads-Ordner. Doppelte Buchungen werden erkannt. Name, IBAN und Verwendungszweck werden nie übernommen. |
 | **Kurse & Logos** | Automatische Zuordnung der ISIN zu einem Kurssymbol und zum Firmenlogo, Krypto in Euro, Fremdwährungen in Euro umgerechnet, manuelle Korrektur möglich. |
 | **Eigene Datenquellen** | Optional mit eigenem API-Key: Finnhub, Financial Modeling Prep, EODHD, Alpha Vantage. Reihenfolge wählbar, Verbrauch und Limits im Blick, bei erreichtem Limit automatisch zurück zu TradingView und Yahoo. |
-| **Übersicht** | Depotwert, heute, seit Kauf, 7 und 30 Tage, seit Jahresbeginn, offene Aufgaben (fällige Reviews, erreichte Tranchen, Klassen außerhalb des Ziels), Chart 1T bis Max (Gewinn ohne neu investiertes Geld) mit den wichtigsten Ereignissen und ihrer Ursache, Käufen und Verkäufen auf der Zeitachse und Einzelwerten zum Vergleich, Depot-Karte mit Kacheln nach Gewicht und Entwicklung. |
+| **Übersicht** | Depotwert, heute, seit Kauf, 7 und 30 Tage, seit Jahresbeginn, offene Aufgaben (fällige Reviews, erreichte Tranchen, Klassen außerhalb des Ziels), Chart 1T bis Max (Gewinn ohne neu investiertes Geld) mit den wichtigsten Ereignissen und ihrer Ursache, Käufen und Verkäufen auf der Zeitachse und Einzelwerten zum Vergleich, Messen zwischen zwei Punkten durch Ziehen, Depot-Karte mit Kacheln nach Gewicht und Entwicklung. |
 | **Risikoklassen & Zielaufteilung** | Fünf Klassen, automatisch aus Schwankung und größtem Rückgang des letzten Jahres und der Art des Wertpapiers, mit Begründung, änderbar. Ziel pro Klasse und optional pro Position, Toleranz, Sparraten-Verteiler (nur Käufe), Rebalancing zur Information. |
 | **Entscheidungs-Check** | Kauf und Verkauf gegen deine Regeln prüfen: Gewicht nach dem Kauf, Zielaufteilung, These vorhanden, Radar, Abstand zu Quartalszahlen, fallendes Messer, Rally-Bremse, Gebühr, Steuer nach FIFO, Krypto-Haltefrist. Ergebnis als Journal-Eintrag. |
 | **Tranchenplan** | Eine Position in Schritten aufbauen: nach Kursmarken oder Terminen, Fortschritt, Käufe werden automatisch zugeordnet, Mitteilung bei erreichter Marke. Auch für Watchlist-Ideen. |
@@ -64,6 +64,7 @@ Die meisten Depot-Apps zeigen dir vor allem eins: wie sich die Kurse heute beweg
 | | |
 |---|---|
 | ![Wichtige Ereignisse und Vergleich im Chart](docs/screenshots/chart-events.png) | ![Position](docs/screenshots/position.png) |
+| ![Tageschart und Messen zwischen zwei Punkten](docs/screenshots/chart-measure.png) | |
 | ![Entscheidungs-Check](docs/screenshots/decision-check.png) | ![Analyse](docs/screenshots/analysis.png) |
 | ![Zielaufteilung](docs/screenshots/allocation.png) | ![Einrichtung](docs/screenshots/setup.png) |
 | ![Kalender](docs/screenshots/calendar.png) | ![Wochenrückblick](docs/screenshots/week.png) |

@@ -187,7 +187,7 @@ module.exports = {
       try {
         const names = pick.map((k) => this.nameOf(k)).join(' und ');
         const prompt = `Am ${day} haben sich ${names} deutlich bewegt${move ? ` (${move})` : ''}. Hier sind Schlagzeilen aus diesen Tagen:\n${headlines.map((x) => '- ' + x.title).join('\n')}\n\nNenne in höchstens zwei kurzen deutschen Sätzen den wahrscheinlichsten Grund für die Bewegung. Stütze dich nur auf die Schlagzeilen. Wenn sie den Grund nicht erklären, schreibe genau: Die Schlagzeilen erklären die Bewegung nicht eindeutig.`;
-        summary = String(await this.svc.claude.complete({ apiKey, model: this.settings.claude?.model, prompt, maxTokens: 160 }) || '').trim().slice(0, 400);
+        summary = String(await this.svc.claude.complete({ apiKey, model: this.settings.claude?.model, prompt, maxTokens: 2000 }) || '').trim().slice(0, 400);
         this.health.claude = { ok: true, at: Date.now(), msg: 'Ereignis eingeordnet' };
       } catch (e) { summary = ''; }
     }

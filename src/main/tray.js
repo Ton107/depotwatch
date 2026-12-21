@@ -92,6 +92,11 @@ class TrayController {
         const v = TrayController.periodTotals(s, k);
         if (!v || (k === 'since' && !t.cost)) continue;
         items.push({ label: `${k === period ? '● ' : ''}${l}   ${this.fmt(shown, v.pct, v.abs, s.base)}`, click: () => this.open('overview') });
+        // before the opening and on weekends: today is 0, so name the last trading day as well
+        if (k === 'day' && t.session) {
+          const day = new Date(t.session.day + 'T12:00:00').toLocaleDateString('de-DE', { weekday: 'long' });
+          items.push({ label: `Letzter Handelstag (${day})   ${this.fmt(shown, t.session.pct, t.session.abs, s.base)}`, click: () => this.open('overview') });
+        }
       }
     }
     items.push({ type: 'separator' });

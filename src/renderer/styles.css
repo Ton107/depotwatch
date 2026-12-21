@@ -651,3 +651,9 @@ td.wl-name { min-width: 240px; max-width: 380px; white-space: normal; }
 .contrib-bar.down { background: var(--down); border-radius: 4px 0 0 4px; }
 .contrib-bar.rest { opacity: .45; }
 .contrib-val { display: flex; gap: 8px; justify-content: flex-end; font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* measuring between two points of a chart */
+.chartbox svg { touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.chartbox .measure { position: absolute; top: 4px; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--tone, var(--up)); border-radius: 8px; padding: 6px 12px 7px; font-size: 12px; color: var(--ink2); box-shadow: var(--shadow); white-space: nowrap; font-variant-numeric: tabular-nums; z-index: 3; text-align: left; }
+.chartbox .measure b { display: block; font-size: 15px; color: var(--tone, var(--ink)); }
+.chartbox .measure .tip-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }

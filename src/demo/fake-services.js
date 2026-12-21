@@ -94,20 +94,37 @@ function dailySeries(symbol, fromDay) {
   return out;
 }
 
+/** Trading hours in local time: Xetra 9:00 to 17:30, New York 15:30 to 22:00, the rest around the clock. */
+function lastTradingHours(symbol, now) {
+  if (/=X$|-EUR$|-USD$/.test(symbol)) return null;
+  const [h1, m1, h2, m2] = /\./.test(symbol) ? [9, 0, 17, 30] : [15, 30, 22, 0];
+  for (let back = 0; back < 7; back++) {
+    const d = new Date(now); d.setDate(d.getDate() - back);
+    if (d.getDay() === 0 || d.getDay() === 6) continue;
+    const open = new Date(d).setHours(h1, m1, 0, 0), close = new Date(d).setHours(h2, m2, 0, 0);
+    if (open < now) return [open, Math.min(close, now)];
+  }
+  return null;
+}
+
 function intraday(symbol, range) {
   const u = info(symbol);
+  const now = Date.now();
   const rnd = seeded(symbol + ':' + range + ':' + new Date().toISOString().slice(0, 10));
-  const daily = dailySeries(symbol, new Date(Date.now() - 10 * 864e5).toISOString().slice(0, 10));
+  const daily = dailySeries(symbol, new Date(now - 10 * 864e5).toISOString().slice(0, 10));
   const prevClose = daily.length > 1 ? daily[daily.length - 2][1] : u.price;
-  const n = range === '1d' ? 96 : 5 * 17;
-  const step = range === '1d' ? 5 * 60e3 : 30 * 60e3;
-  const end = Date.now();
-  const pts = [];
-  let p = range === '1d' ? prevClose : (daily[Math.max(0, daily.length - 6)]?.[1] || prevClose);
-  for (let i = n; i >= 0; i--) {
-    pts.push([end - i * step, Math.round(p * 1000) / 1000]);
-    p = p * (1 + (rnd() - 0.5) * u.vol / 8);
-  }
+  const step = range === '5d' ? 30 * 60e3 : 5 * 60e3;
+  const hours = range === '5d' ? null : lastTradingHours(symbol, now);
+  const end = hours ? hours[1] : now;
+  const n = range === '5d' ? 5 * 17 : Math.max(1, Math.floor((end - (hours ? hours[0] : now - (range === '2d' ? 40 : 20) * 3600e3)) / step));
+  // a random walk from the previous close, bent so that it ends at the current price
+  const from = range === '5d' ? (daily[Math.max(0, daily.length - 6)]?.[1] || prevClose) : prevClose;
+  const walk = [0];
+  for (let i = 1; i <= n; i++) walk.push(walk[i - 1] + (rnd() - 0.5) * u.vol / 5);
+  const pts = walk.map((w, i) => {
+    const f = i / n;
+    return [end - (n - i) * step, Math.round(from * (1 + w - f * walk[n]) * (1 + f * (u.price / from - 1)) * 1000) / 1000];
+  });
   pts[pts.length - 1][1] = u.price;
   return { symbol, currency: u.cur, exchange: u.ex || '', name: u.name, type: u.type || '', price: u.price, prevClose, time: end, gmtoffset: 0, points: pts };
 }
@@ -312,6 +329,7 @@ const logos = {
 
 /** Canned answers so the Claude features can be tried in the demo (no real API call). */
 const claude = {
+  MODELS: require('../services/claude').MODELS,
   async complete({ prompt }) {
     await sleep(300);
     if (/Advocatus Diaboli/.test(prompt)) {

@@ -219,15 +219,16 @@ function parseTagAnswer(answer, ids) {
     if (!items.length) throw e;
     j = { tags: items };
   }
+  const low = (x) => String(x || '').toLowerCase(); // values can come back capitalised
   const out = {};
   for (const g of Array.isArray(j.tags) ? j.tags : []) {
     const id = String(g?.id || '');
     if (!ids.includes(id)) continue;
     out[id] = {
-      typ: TYPS.includes(g.typ) ? g.typ : 'sonstiges',
-      bezug: g.bezug === 'direkt' ? 'direkt' : 'indirekt',
+      typ: TYPS.includes(low(g.typ)) ? low(g.typ) : 'sonstiges',
+      bezug: low(g.bezug) === 'direkt' ? 'direkt' : 'indirekt',
       faktisch: g.faktisch === true,
-      gewicht: g.gewicht === 'hoch' ? 'hoch' : 'normal',
+      gewicht: low(g.gewicht) === 'hoch' ? 'hoch' : 'normal',
       by: 'claude',
     };
   }

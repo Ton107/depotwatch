@@ -28,7 +28,9 @@ export function render(root, s, ctx) {
       s.settings.account ? h('span', { class: 'tag' }, 'Konto: ' + s.settings.account) : null),
     h('div', { class: 'kpis' },
       kpi('Depotwert', money(t.value, B), `Einstand ${money(t.cost, B)}${t.unpriced ? ` · ${t.unpriced} ohne Kurs` : ''}`, '', 'hero'),
-      kpi('Heute', pct(t.dayPct), money(t.dayAbs, B, { sign: true }), cls(t.dayAbs)),
+      kpi('Heute', pct(t.dayPct), t.session
+        ? `Börsen noch zu · ${new Date(t.session.day + 'T12:00:00').toLocaleDateString('de-DE', { weekday: 'short' }).replace('.', '')} ${pct(t.session.pct)}`
+        : money(t.dayAbs, B, { sign: true }), cls(t.dayAbs)),
       kpi('Seit Kauf', pct(t.unrealPct), money(t.unreal, B, { sign: true }), cls(t.unreal)),
       kpi(`Realisiert ${year}`, money(t.realizedYear, B, { sign: true }), `gesamt ${money(t.realizedAll, B, { sign: true })}`, cls(t.realizedYear)),
       kpi(`Dividenden & Zinsen ${year}`, money(t.dividendsYear + t.interestYear, B), `Dividenden gesamt ${money(t.dividendsAll, B)}`)),
@@ -47,15 +49,16 @@ export function render(root, s, ctx) {
   root.append(positionsTable(s, ctx));
 }
 
-let mapMode = 'day';
+let mapMode = '';   // '' = not chosen yet: today, or the week while no exchange has opened
 const MAP_MODES = [['day', 'Heute'], ['week', '7 Tage'], ['month', '30 Tage'], ['since', 'Seit Kauf']];
 
 /** Depot map: each tile is a position, its area the weight, its colour the change. */
 function mapCard(s, ctx) {
   const B = s.base;
-  const changeOf = (p) => (mapMode === 'day' ? (p.priced ? p.dayPct : NaN) : mapMode === 'since' ? p.unrealPct : p.change?.[mapMode]);
-  const scale = { day: 3, week: 6, month: 10, since: 40 }[mapMode];
-  const label = MAP_MODES.find((m) => m[0] === mapMode)[1];
+  const mode = mapMode || (s.totals.session ? 'week' : 'day');
+  const changeOf = (p) => (mode === 'day' ? (p.priced ? p.dayPct : NaN) : mode === 'since' ? p.unrealPct : p.change?.[mode]);
+  const scale = { day: 3, week: 6, month: 10, since: 40 }[mode];
+  const label = MAP_MODES.find((m) => m[0] === mode)[1];
   const items = s.positions.filter((p) => p.value > 0).map((p) => {
     const c = changeOf(p);
     return {
@@ -67,7 +70,7 @@ function mapCard(s, ctx) {
   });
   return h('section', { class: 'card' },
     h('header', null, h('h2', null, 'Depot-Karte'), h('span', { class: 'mute small' }, 'Fläche = Gewicht, Farbe = Entwicklung'), h('div', { class: 'grow' }),
-      seg(MAP_MODES, mapMode, (m) => { mapMode = m; ctx.rerender(); }, 'Zeitraum der Depot-Karte')),
+      seg(MAP_MODES, mode, (m) => { mapMode = m; ctx.rerender(); }, 'Zeitraum der Depot-Karte')),
     treemap(items, { height: 240, scale }));
 }
 
