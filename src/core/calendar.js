@@ -116,6 +116,51 @@ function upcoming(events, nowMs = Date.now()) {
   return (events || []).filter((e) => e.day >= today).sort((a, b) => a.day.localeCompare(b.day) || (a.time || '99').localeCompare(b.time || '99'));
 }
 
+// What counts as a "top" macro event; the user picks from these in the settings.
+const TOP_MACRO = {
+  fed: { label: 'Fed', region: 'US', re: /(interest rate decision|fed funds|rate decision)/i },
+  ezb: { label: 'EZB', region: 'EU', re: /(interest rate decision|deposit facility rate|main refinancing rate|rate decision)/i },
+  boj: { label: 'BoJ', region: 'JP', re: /(interest rate decision|rate decision)/i },
+  boe: { label: 'BoE', region: 'UK', re: /(interest rate decision|rate decision)/i },
+  snb: { label: 'SNB', region: 'CH', re: /(interest rate decision|rate decision)/i },
+  cpi: { label: 'US-Inflation', region: 'US', re: /(\bcpi\b|^(core )?inflation rate)/i },
+  nfp: { label: 'US-Arbeitsmarkt', region: 'US', re: /non ?-?farm payrolls/i },
+};
+const TOP_DEFAULT = ['fed', 'ezb', 'boj'];
+
+/**
+ * Marks top events and sets the importance of earnings by position size.
+ * - macro: one of the chosen releases (several lines released together count once)
+ * - earnings: positions with at least `earningsWeight` % of the depot get three dots and are top
+ * @param {object[]} events
+ * @param {{top?: string[], earningsWeight?: number, weights?: Object<string, number>}} opts
+ */
+function rankEvents(events, { top = TOP_DEFAULT, earningsWeight = 5, weights = {} } = {}) {
+  const taken = new Set();
+  return (events || []).map((e) => {
+    if (e.kind === 'earnings') {
+      const w = e.key && !e.watch ? weights[e.key] : undefined;
+      const big = Number.isFinite(w) && w >= earningsWeight;
+      return { ...e, weight: w, importance: e.watch ? 1 : big ? 3 : 2, top: big, topWhy: big ? `${Math.round(w * 10) / 10} % deines Depots` : '' };
+    }
+    const text = `${e.orig || ''} ${e.title || ''}`;
+    if (/minutes|protokoll|projection|speech|rede|statement|press conference|pressekonferenz/i.test(text)) return { ...e, top: false };
+    const id = top.find((k) => TOP_MACRO[k] && TOP_MACRO[k].region === e.region && TOP_MACRO[k].re.test(e.orig || e.title));
+    if (!id) return { ...e, top: false };
+    const slot = `${id}|${e.day}|${e.time}`;
+    if (taken.has(slot)) return { ...e, top: false };
+    taken.add(slot);
+    return { ...e, top: true, importance: 3, topWhy: TOP_MACRO[id].label };
+  });
+}
+
+/** Filter by level: 'all', 'important' (three dots) or 'top'. */
+function byLevel(events, level = 'all') {
+  if (level === 'top') return events.filter((e) => e.top);
+  if (level === 'important') return events.filter((e) => e.importance >= 3);
+  return events;
+}
+
 function nextImportant(events, nowMs = Date.now()) {
   const list = upcoming(events, nowMs).filter((e) => e.kind === 'earnings' || e.ts >= nowMs - 30 * 60e3);
   return list.find((e) => e.importance >= 3) || list[0] || null;
@@ -161,4 +206,4 @@ function toIcs(events, { appName = 'Depotwatch' } = {}) {
   return lines.join('\r\n') + '\r\n';
 }
 
-module.exports = { germanTitle, fromTradingView, fromForexFactory, earningsEntry, upcoming, nextImportant, toIcs, localDay, localTime, REGION_NAME };
+module.exports = { germanTitle, fromTradingView, fromForexFactory, earningsEntry, upcoming, nextImportant, toIcs, localDay, localTime, REGION_NAME, TOP_MACRO, TOP_DEFAULT, rankEvents, byLevel };

@@ -283,3 +283,31 @@ test('engine: one bad Claude answer does not stop the radar for the whole depot'
   assert.equal(Object.values(engine.radar.tags).filter((t) => t.by === 'keywords').length, 0);
   assert.equal(engine.status.radar.msg, '');
 });
+
+test('engine: suggestions while typing, figures next to the thesis, digest of the results', async () => {
+  const { engine } = await loaded();
+  const local = await engine.suggestSecurities('nvid', { online: false });
+  assert.equal(local[0].source, 'Im Depot');
+  assert.equal(local[0].wkn, '918422');
+  const sap = await engine.suggestSecurities('SAP');
+  assert.ok(sap.some((x) => x.isin === 'DE0007164600'));
+  const q = await engine.quickQuote({ symbol: 'NVDA' });
+  assert.ok(q.price > 0 && q.priceBase > 0 && q.currency === 'USD');
+  const f = await engine.fundamentals('US67066G1040');
+  assert.equal(f.data.industry, 'Semiconductors');
+  assert.ok(f.peers.n >= 10);
+  assert.ok(f.rows.some((r) => r.id === 'grossMargin' && Number.isFinite(r.peer)));
+  assert.match(f.block, /^Ausgangslage NVIDIA/);
+  assert.ok((await engine.fundamentals('IE00B4L5Y983')).unsupported, 'no company figures for an ETF');
+  await engine.refreshEarnings({ force: true });
+  const d = await engine.earningsDigest('US67066G1040');
+  assert.ok(d.points.length >= 3);
+  assert.match(d.text, /^Quartalszahlen NVIDIA/);
+  await engine.saveThesis('US67066G1040', { thesis: 'x', baseline: { day: '2026-12-21', m: f.data.m } });
+  assert.ok(Number.isFinite(engine.theses.US67066G1040.baseline.m.grossMargin));
+  await engine.saveThesis('US67066G1040', { thesis: 'y' });
+  assert.ok(engine.theses.US67066G1040.baseline, 'kept when not sent again');
+  const ranked = engine.rankedEvents();
+  assert.ok(ranked.filter((e) => e.kind === 'earnings' && !e.watch).every((e) => e.importance === (e.weight >= 5 ? 3 : 2)));
+  assert.match(engine.eventIcs(ranked[0].id).ics, /BEGIN:VEVENT/);
+});

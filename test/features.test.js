@@ -400,3 +400,79 @@ test('domains: website for the logo from ISIN, name, fund issuer and Yahoo websi
   assert.equal(DOM.fromWebsite('not a url'), '');
   assert.equal(DOM.issuerDomain('iShares'), 'ishares.com');
 });
+
+// ---------------------------------------------------------------- calendar levels
+const CAL = require('../src/core/calendar');
+
+test('calendar: top events are the chosen rate decisions and the earnings of large positions', () => {
+  const ev = [
+    { id: 'fed', kind: 'macro', region: 'US', orig: 'Fed Interest Rate Decision', title: 'Fed-Zinsentscheid', day: '2027-01-27', time: '20:00', importance: 3 },
+    { id: 'ecb', kind: 'macro', region: 'EU', orig: 'ECB Interest Rate Decision', title: 'EZB-Zinsentscheid', day: '2027-01-29', time: '14:15', importance: 3 },
+    { id: 'dfr', kind: 'macro', region: 'EU', orig: 'Deposit Facility Rate', title: 'EZB-Einlagenzins', day: '2027-01-29', time: '14:15', importance: 3 },
+    { id: 'min', kind: 'macro', region: 'US', orig: 'FOMC Minutes', title: 'Fed-Protokoll', day: '2027-01-07', time: '20:00', importance: 3 },
+    { id: 'cpi', kind: 'macro', region: 'US', orig: 'Inflation Rate YoY', title: 'Inflationsrate', day: '2027-01-13', time: '14:30', importance: 3 },
+    { id: 'big', kind: 'earnings', key: 'A', day: '2027-02-25', importance: 2 },
+    { id: 'small', kind: 'earnings', key: 'B', day: '2027-02-26', importance: 2 },
+    { id: 'watch', kind: 'earnings', key: null, watch: true, day: '2027-02-26', importance: 1 },
+  ];
+  const r = CAL.rankEvents(ev, { weights: { A: 14, B: 3 } });
+  assert.deepEqual(CAL.byLevel(r, 'top').map((e) => e.id), ['fed', 'ecb', 'big'], 'one EZB line, no minutes, CPI only if chosen');
+  assert.equal(r.find((e) => e.id === 'big').importance, 3);
+  assert.equal(r.find((e) => e.id === 'small').importance, 2);
+  assert.equal(r.find((e) => e.id === 'watch').importance, 1);
+  assert.deepEqual(CAL.byLevel(CAL.rankEvents(ev, { top: ['cpi'], weights: { A: 14, B: 3 }, earningsWeight: 2 }), 'top').map((e) => e.id), ['cpi', 'big', 'small']);
+  assert.equal(CAL.byLevel(r, 'important').length, 6);
+});
+
+// ---------------------------------------------------------------- built-in securities
+const CAT = require('../src/core/catalog');
+
+test('catalog: suggestions by name, ISIN, WKN and ticker; own entries first', () => {
+  assert.equal(CAT.search('nvid')[0].isin, 'US67066G1040');
+  assert.equal(CAT.search('A0RPWH')[0].symbol, 'EUNL.DE');
+  assert.equal(CAT.search('716460')[0].name, 'SAP', 'German WKN follows from the ISIN');
+  assert.equal(CAT.search('muench')[0].isin, 'DE0008430026');
+  assert.equal(CAT.search('x').length, 0);
+  const own = CAT.search('nvidia', [{ name: 'NVIDIA Corp.', isin: 'US67066G1040', symbol: 'NVDA', key: 'US67066G1040', source: 'Im Depot' }]);
+  assert.equal(own.length, 1);
+  assert.equal(own[0].source, 'Im Depot');
+  assert.equal(own[0].wkn, '918422', 'the built-in list fills the WKN');
+  assert.equal(CAT.wknOf('DE0007030009'), '703000');
+  assert.equal(CAT.wknOf('US0378331005'), '');
+});
+
+// ---------------------------------------------------------------- company figures
+const FUND = require('../src/core/fundamentals');
+
+test('fundamentals: history order, margins per quarter, industry comparison and digest', () => {
+  const tv = {
+    industry: 'Semiconductors', sector: 'Electronic Technology', gross_margin: 70, after_tax_margin: 50, price_earnings_ttm: 40,
+    total_revenue_fq: 100, total_revenue_fq_h: [100, 90, 80, 70, 50, 45], gross_profit_fq_h: [72, 63, 56, 49, 35, 31], net_income_fq_h: [50, 45, 40, 35, 25, 22],
+    earnings_per_share_diluted_fq_h: [2, 1.8, 1.6, 1.4, 1, 0.9], fundamental_currency_code: 'USD',
+  };
+  const f = FUND.combine(FUND.fromTradingView(tv), null);
+  assert.equal(f.quarters[0].revenue, 100);
+  assert.equal(f.quarters[0].grossMargin, 72);
+  assert.equal(f.quarters[0].revenueYoY, 100, 'against the quarter a year before');
+  // oldest-first history is turned around
+  const rev = FUND.fromTradingView({ ...tv, total_revenue_fq_h: [...tv.total_revenue_fq_h].reverse() });
+  assert.equal(rev.quarters[0].revenue, 100);
+  const peers = FUND.peerMedian([{ gross_margin: 40, price_earnings_ttm: 20 }, { gross_margin: 50, price_earnings_ttm: 25 }, { gross_margin: 60, price_earnings_ttm: -5 }, { gross_margin: 45, price_earnings_ttm: 30 }]);
+  assert.equal(peers.median.grossMargin, 47.5);
+  assert.equal(peers.median.pe, 25, 'negative P/E left out');
+  const rows = FUND.compare(f, peers);
+  const gm = rows.find((r) => r.id === 'grossMargin');
+  assert.equal(gm.stronger, 1);
+  assert.equal(FUND.relText(gm), 'deutlich darüber');
+  assert.equal(FUND.relText(rows.find((r) => r.id === 'pe')), 'deutlich teurer');
+  assert.match(FUND.thesisBlock(f, peers, { day: '21.12.2026' }), /Bruttomarge: 70,0 % \(Branche 47,5 %\)/);
+  const d = FUND.earningsDigest({ fund: f, earnings: { last: 1, revActual: 100, revSurprisePct: 2, epsActual: 2, epsEstLast: 1.9, epsSurprisePct: 5.3, revEst: 110, currency: 'USD' }, reaction: { pct: -3 } });
+  assert.ok(d.points.some((p) => /2,0 % über der Erwartung/.test(p)));
+  assert.ok(d.points.some((p) => /Bruttomarge im Quartal 72,0 %/.test(p)));
+  assert.ok(d.points.some((p) => /\+10,0 % zum gerade gemeldeten Quartal/.test(p)));
+  assert.ok(d.points.some((p) => /Kursreaktion: −3,0 %/.test(p)));
+  // a quarter history that lags behind the release is not mixed in
+  const lag = FUND.earningsDigest({ fund: f, earnings: { last: 1, revActual: 130 } });
+  assert.ok(!lag.points.some((p) => /Bruttomarge/.test(p)));
+  assert.match(FUND.digestText(d, { thesis: { kpis: ['Bruttomarge'], kill: ['Marge < 60 %'] } }), /Bruttomarge: …[\s\S]*Marge < 60 %: unberührt/);
+});

@@ -45,11 +45,11 @@ Die meisten Depot-Apps zeigen dir vor allem eins: wie sich die Kurse heute beweg
 | **Risikoklassen & Zielaufteilung** | Fünf Klassen, automatisch aus Schwankung und größtem Rückgang des letzten Jahres und der Art des Wertpapiers, mit Begründung, änderbar. Ziel pro Klasse und optional pro Position, Toleranz, Sparraten-Verteiler (nur Käufe), Rebalancing zur Information. |
 | **Entscheidungs-Check** | Kauf und Verkauf gegen deine Regeln prüfen: Gewicht nach dem Kauf, Zielaufteilung, These vorhanden, Radar, Abstand zu Quartalszahlen, fallendes Messer, Rally-Bremse, Gebühr, Steuer nach FIFO, Krypto-Haltefrist. Ergebnis als Journal-Eintrag. |
 | **Tranchenplan** | Eine Position in Schritten aufbauen: nach Kursmarken oder Terminen, Fortschritt, Käufe werden automatisch zugeordnet, Mitteilung bei erreichter Marke. Auch für Watchlist-Ideen. |
-| **Thesen & Journal** | Vorlagen für 8 Anlagetypen mit Kill-Kriterien und Kennzahlen, Überprüfung mit Status je Kill-Kriterium, Journal-Vorlagen (Kauf, Nachkauf, Verkauf, Quartalszahlen-Review, Halten trotz Rücksetzer), fällige Reviews, *Advocatus Diaboli* mit Claude. |
-| **Quartalszahlen** | Termine, Erwartungen und Überraschung in Prozent für Depot und Watchlist, eigener Termin von Hand, Kursreaktion, Review-Erinnerung nach den Zahlen. |
-| **Kalender** | Makrotermine nach Ländern und Quartalszahlen, Filter, Export als .ics, Mitteilung am Morgen. |
+| **Thesen & Journal** | Vorlagen für 8 Anlagetypen mit Kill-Kriterien und Kennzahlen, Überprüfung mit Status je Kill-Kriterium, Journal-Vorlagen (Kauf, Nachkauf, Verkauf, Quartalszahlen-Review, Halten trotz Rücksetzer), fällige Reviews, *Advocatus Diaboli* mit Claude. Daneben die Kennzahlen des Unternehmens mit dem Branchenmedian und den letzten Quartalen, als Ausgangslage übernehmbar. |
+| **Quartalszahlen** | Termine, Erwartungen und Überraschung in Prozent für Depot und Watchlist, eigener Termin von Hand, Kursreaktion, Review-Erinnerung nach den Zahlen. Aufbereitung der letzten Zahlen (Ist gegen Erwartung, Wachstum, Margen, Erwartung fürs nächste Quartal, Schlagzeilen), optional zusammengefasst von Claude. |
+| **Kalender** | Makrotermine nach Ländern und Quartalszahlen, Filter *Alle*, *Wichtig* und *Nur Top* (Zinsentscheide, Quartalszahlen großer Positionen), Liste oder Monat, einzelne Termine in den eigenen Kalender übernehmen, Export als .ics, Mitteilung am Morgen. |
 | **Radar** | Ampel aus *Neu bewerten*, *Beobachten*, *Nur Rauschen* und *Ruhig*, mit Begründung, welche Regel gegriffen hat. Optional genauer mit Claude. |
-| **Watchlist** | Ideen mit Begründung, Entscheidung und Kaufmarke. Zeigt später, ob Draußenbleiben richtig war. |
+| **Watchlist** | Ideen mit Begründung, Entscheidung und Kaufmarke. Zeigt später, ob Draußenbleiben richtig war. Vorschläge beim Tippen mit ISIN, WKN und aktuellem Kurs, ebenso bei der Buchung von Hand. |
 | **Wochenrückblick** | Einmal pro Woche reicht: Depot gegen Index, Gewinner und Verlierer, was ansteht. Auf Wunsch als Mitteilung am Sonntagabend. |
 | **Analyse** | Gewichtung als Balken oder Kuchen, Anlageklassen, Währungen und Länder als Kuchen, Rendite pro Monat, jede Position gegen den Index, Risiko (Schwankung, größter Rückgang, Beta), Stresstest mit fünf Szenarien, Verhaltens-Spiegel (Dispositionseffekt, Verkäufe im Rückblick, Gebühren). |
 | **Steuern & Erträge** | Schätzung für Deutschland: Abgeltungsteuer und Soli, Kirchensteuer, Aktienverlusttopf, Teilfreistellung, Krypto-Haltefrist, Sparerpauschbetrag. Freibetrag-Optimierer zum Jahresende. Vergleich mit dem, was der Broker einbehalten hat. |
@@ -68,6 +68,7 @@ Die meisten Depot-Apps zeigen dir vor allem eins: wie sich die Kurse heute beweg
 | ![Kalender](docs/screenshots/calendar.png) | ![Wochenrückblick](docs/screenshots/week.png) |
 | ![Risiko und Stresstest](docs/screenshots/analysis.png) | ![Freibetrag-Optimierer](docs/screenshots/taxes.png) |
 | ![Radar](docs/screenshots/radar.png) | ![Thesen & Journal](docs/screenshots/journal.png) |
+| ![These mit Kennzahlen und Quartalszahlen](docs/screenshots/thesis-figures.png) | ![Kalender als Monat](docs/screenshots/calendar-month.png) |
 | ![Watchlist](docs/screenshots/watchlist.png) | ![Dunkel](docs/screenshots/overview-dark.png) |
 
 </details>

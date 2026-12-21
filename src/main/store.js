@@ -78,6 +78,8 @@ const DEFAULT_SETTINGS = {
   calendar: {
     countries: ['US', 'EU', 'DE', 'JP', 'GB', 'CN'],
     earningsDays: 100,
+    top: ['fed', 'ezb', 'boj'],
+    topEarningsWeight: 5,
     useClaude: true,
     focus: 'Zinsen und Renditen langer Staatsanleihen, Inflation, Dollar und Yen, Ölpreis, Bewertung von Wachstumswerten',
   },

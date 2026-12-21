@@ -547,3 +547,69 @@ td.wl-name { min-width: 240px; max-width: 380px; white-space: normal; }
 .info-btn:hover, .info-btn.on { color: var(--ink); border-color: var(--mute); }
 .chart-note { margin: 8px 0 0; padding: 8px 10px; background: var(--panel2); border-radius: 8px; }
 .ev-more { margin-top: 6px; }
+
+/* calendar: top events and month view */
+.top-tag { font-size: 10.5px; font-weight: 700; letter-spacing: .02em; color: var(--down); border: 1px solid color-mix(in srgb, var(--down) 45%, transparent); border-radius: 5px; padding: 0 5px; margin-left: 6px; line-height: 16px; }
+.cal-add { margin-top: 10px; }
+.mgrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.mhead { font-size: 11px; font-weight: 600; color: var(--mute); text-align: center; padding: 2px 0 4px; }
+.mcell { all: unset; box-sizing: border-box; min-height: 92px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 3px; cursor: pointer; overflow: hidden; background: var(--panel); }
+.mcell.empty { border-color: transparent; background: transparent; cursor: default; }
+.mcell.past { opacity: .55; }
+.mcell:hover { border-color: var(--ink2); }
+.mcell:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mcell.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.mcell.today .mnum { background: var(--accent); color: #fff; }
+.mnum { font-size: 12px; font-weight: 700; align-self: flex-start; min-width: 20px; text-align: center; border-radius: 10px; padding: 0 5px; line-height: 20px; }
+.mev { display: block; font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--panel2); color: var(--ink2); border-left: 3px solid var(--line); }
+.mev b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.mev.hi { border-left-color: var(--ink2); color: var(--ink); }
+.mev.earn { border-left-color: var(--up); }
+.mev.top { border-left-color: var(--down); color: var(--ink); font-weight: 600; background: color-mix(in srgb, var(--down) 9%, var(--panel)); }
+.mmore { font-size: 11px; color: var(--mute); padding-left: 5px; }
+.mlegend { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.mlegend .mev { display: inline-block; }
+@media (max-width: 900px) { .mcell { min-height: 64px; } .mev { font-size: 10px; } }
+
+/* security picker */
+.picker { position: relative; }
+.picker-list { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.14); max-height: 340px; overflow-y: auto; padding: 4px; }
+.picker-item { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px; cursor: pointer; }
+.picker-item.on, .picker-item:hover { background: var(--panel2); }
+.picker-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.picker-text b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.picker-text .sub { font-size: 11.5px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.picker-src { font-size: 11px; color: var(--mute); white-space: nowrap; }
+.picker-src.own { color: var(--up); font-weight: 600; }
+.picker-empty { padding: 10px; font-size: 12.5px; color: var(--mute); }
+.picked { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); }
+.picked .sub { display: block; font-size: 11.5px; color: var(--mute); }
+.picked .grow { flex: 1; }
+
+/* thesis tab: figures and results next to thesis and journal */
+.thesis-layout { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr); gap: 16px; align-items: start; }
+.thesis-layout > .stack { display: grid; gap: 16px; min-width: 0; }
+@media (max-width: 1180px) { .thesis-layout { grid-template-columns: minmax(0, 1fr); } }
+.fund-table, .fund-q { width: 100%; border-collapse: collapse; font-size: 13px; }
+.fund-table td, .fund-table th, .fund-q td, .fund-q th { padding: 5px 6px; border-bottom: 1px solid var(--line); }
+.fund-table thead th, .fund-q thead th { font-size: 11px; font-weight: 600; color: var(--mute); text-align: left; }
+.fund-table thead th.r, .fund-q thead th.r { text-align: right; }
+.fund-table .fund-group th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--mute); padding-top: 12px; border-bottom: 0; }
+.fund-table td.strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.fund-table td.r, .fund-q td.r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fund-rel { font-size: 12px; color: var(--mute); white-space: nowrap; }
+.fund-rel.up { color: var(--up); }
+.fund-rel.down { color: var(--down); }
+.fund-pip { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .55; margin-right: 6px; vertical-align: middle; }
+.fund-pip.strong { opacity: 1; }
+.fund-sub { font-size: 13px; margin: 16px 0 6px; }
+.digest-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 10px; }
+.digest-fact { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); }
+.digest-fact b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.digest-points { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13.5px; }
+.digest-claude { margin-top: 12px; padding: 12px 14px; border-left: 3px solid var(--accent); background: var(--panel2); border-radius: 0 10px 10px 0; font-size: 13.5px; }
+.digest-claude ul { margin: 4px 0; padding-left: 18px; }
+.digest-claude p { margin: 6px 0; }
+.digest-news { margin: 6px 0 0; padding-left: 18px; font-size: 13px; display: grid; gap: 4px; }
+.fund-q td:first-child { white-space: nowrap; }
+.fund-table td:first-child { min-width: 120px; }

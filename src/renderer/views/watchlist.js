@@ -2,40 +2,49 @@ import { h, clear } from '../lib/dom.js';
 import { pct, price, date, cls } from '../lib/format.js';
 import { attempt, logo, card, confirmBox, modal } from '../lib/ui.js';
 import { WATCH_TEMPLATE } from '../lib/templates.js';
+import { securityPicker } from '../lib/picker.js';
 import { decisionModal, planModal, planCard } from './position.js';
 
-const form = { query: '', symbol: '', name: '', reason: '', decision: 'beobachten', target: '' };
+const form = { query: '', symbol: '', name: '', isin: '', pick: null, quote: null, reason: '', decision: 'beobachten', target: '' };
 const DECISION = { beobachten: 'Beobachten', verworfen: 'Bewusst nicht gekauft', gekauft: 'Gekauft' };
 
 export function render(root, s, ctx) {
   root.append(h('div', { class: 'page-head' }, h('h1', null, 'Watchlist'), h('div', { class: 'grow' }),
     h('span', { class: 'mute small' }, 'Ideen und bewusst ausgelassene Käufe. Später siehst du, ob Draußenbleiben richtig war.')));
 
-  const res = h('div', { class: 'searchres', hidden: true });
-  const q = h('input', { type: 'search', value: form.query, placeholder: 'Name, ISIN oder Ticker', 'aria-label': 'Suche', oninput: (e) => { form.query = e.target.value; } });
-  const chosen = h('div', { class: 'small' }, form.symbol ? `Ausgewählt: ${form.name} (${form.symbol})` : '');
-  const search = async () => {
-    if (form.query.length < 2) return;
-    res.hidden = false;
-    clear(res).append(h('div', { class: 'mute small', style: { padding: '8px' } }, 'Suche …'));
-    const list = (await attempt(() => ctx.api.searchSymbols(form.query))) || [];
-    clear(res).append(...(list.length ? list.map((r) => h('button', { type: 'button', onclick: () => { form.symbol = r.symbol; form.name = r.name; res.hidden = true; chosen.textContent = `Ausgewählt: ${r.name} (${r.symbol})`; } },
-      h('span', null, h('b', null, r.symbol), ' ', r.name), h('span', { class: 'mute small' }, r.exchangeName || r.exchange))) : [h('div', { class: 'mute small', style: { padding: '8px' } }, 'Nichts gefunden.')]));
-  };
-  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
+  const chosen = form.pick
+    ? h('div', { class: 'picked' }, logo(form.pick),
+      h('div', null, h('b', null, form.pick.name), h('span', { class: 'sub' }, [form.pick.isin, form.pick.wkn && `WKN ${form.pick.wkn}`, form.pick.symbol].filter(Boolean).join(' · '))),
+      h('div', { class: 'grow' }),
+      form.quote ? h('span', { class: 'small' }, 'Kurs ', h('b', null, price(form.quote.price, form.quote.currency))) : null,
+      h('button', { class: 'link small', type: 'button', onclick: () => { Object.assign(form, { pick: null, quote: null, symbol: '', name: '', isin: '', query: '' }); ctx.rerender(); } }, 'Ändern'))
+    : null;
+  const picker = securityPicker({
+    ctx, value: form.query,
+    onInput: (t) => { form.query = t; if (form.pick) Object.assign(form, { pick: null, quote: null, symbol: '', name: '', isin: '' }); },
+    onPick: async (it) => {
+      Object.assign(form, { pick: it, symbol: it.symbol || '', name: it.name, isin: it.isin || '', quote: null });
+      ctx.rerender();
+      form.quote = await ctx.api.quickQuote({ symbol: it.symbol, isin: it.isin }).catch(() => null);
+      if (form.quote?.symbol && !form.symbol) form.symbol = form.quote.symbol;
+      ctx.rerender();
+    },
+  });
 
   root.append(card('Idee hinzufügen', null, h('div', { class: 'form' },
-    h('div', { class: 'actions' }, q, h('button', { class: 'btn', type: 'button', onclick: search }, 'Suchen')), res, chosen,
+    chosen || picker,
     h('label', { class: 'field' }, h('span', { class: 'split' }, 'Warum interessant, warum (noch) nicht gekauft?', h('button', { class: 'link small', type: 'button', onclick: () => { if (!form.reason.trim()) { form.reason = WATCH_TEMPLATE; ctx.rerender(); } } }, 'Vorlage einfügen')),
       h('textarea', { value: form.reason, rows: form.reason.split('\n').length > 4 ? 8 : 3, oninput: (e) => { form.reason = e.target.value; } })),
     h('div', { class: 'actions' },
       h('select', { 'aria-label': 'Entscheidung', style: { width: 'auto' }, onchange: (e) => { form.decision = e.target.value; } }, Object.entries(DECISION).map(([v, l]) => h('option', { value: v, selected: form.decision === v }, l))),
       h('input', { type: 'number', step: 'any', min: 0, value: form.target, placeholder: 'Kaufmarke (optional)', 'aria-label': 'Kaufmarke', style: { width: '190px' }, oninput: (e) => { form.target = e.target.value; } }),
       h('button', { class: 'btn primary', type: 'button', onclick: async () => {
-        const sym = form.symbol || form.query.trim().toUpperCase();
-        if (!sym) return;
-        const ok = await attempt(() => ctx.api.watchAdd({ symbol: sym, name: form.name, reason: form.reason, decision: form.decision, targetPrice: Number(form.target) || undefined }), 'Zur Watchlist hinzugefügt');
-        if (ok) Object.assign(form, { query: '', symbol: '', name: '', reason: '', decision: 'beobachten', target: '' });
+        const typed = form.query.trim().toUpperCase();
+        const sym = form.symbol || (/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(typed) ? '' : typed);
+        const isin = form.isin || (/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(typed) ? typed : '');
+        if (!sym && !isin) return;
+        const ok = await attempt(() => ctx.api.watchAdd({ symbol: sym, isin, name: form.name, reason: form.reason, decision: form.decision, targetPrice: Number(form.target) || undefined }), 'Zur Watchlist hinzugefügt');
+        if (ok) Object.assign(form, { query: '', symbol: '', name: '', isin: '', pick: null, quote: null, reason: '', decision: 'beobachten', target: '' });
       } }, 'Hinzufügen')),
     h('p', { class: 'mute small' }, 'Mit einer Kaufmarke meldet sich Depotwatch, sobald der Kurs darunter fällt. Für einen Einstieg in Schritten gibt es den Tranchenplan.'))));
 

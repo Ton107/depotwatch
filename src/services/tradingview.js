@@ -105,4 +105,19 @@ async function nextEarnings(tickers) {
   return out;
 }
 
-module.exports = { economicCalendar, earnings, nextEarnings, scan, MARKETS };
+/**
+ * Screener query with a filter, e.g. the largest companies of one industry.
+ * @returns {object[]} rows as column -> value
+ */
+async function screen({ market = 'america', filter = [], columns, range = [0, 40], sortBy = 'market_cap_basic' }) {
+  const r = await request(`https://scanner.tradingview.com/${market}/scan`, {
+    method: 'POST', timeout: 15000, retries: 1,
+    body: JSON.stringify({ filter, options: { lang: 'en' }, markets: [market], symbols: { query: { types: [] }, tickers: [] }, columns, sort: { sortBy, sortOrder: 'desc' }, range }),
+    headers: { ...HEADERS, 'Content-Type': 'application/json', Accept: 'application/json' },
+  });
+  if (!r.ok) { const e = new Error(`TradingView-Screener: HTTP ${r.status}`); e.status = r.status; throw e; }
+  const j = JSON.parse(r.data);
+  return (Array.isArray(j?.data) ? j.data : []).map((row) => ({ ticker: row?.s, ...Object.fromEntries(columns.map((c, i) => [c, row?.d?.[i]])) }));
+}
+
+module.exports = { economicCalendar, earnings, nextEarnings, scan, screen, MARKETS };

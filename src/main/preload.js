@@ -7,14 +7,14 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const METHODS = [
   'getState', 'refresh', 'importFile', 'importText', 'listTransactions', 'addTransaction', 'deleteTransaction',
-  'searchSymbols', 'setSymbol', 'setInstrument', 'resolveSymbols',
-  'chart', 'runRadar', 'runCalendar', 'exportIcs',
+  'searchSymbols', 'suggestSecurities', 'quickQuote', 'setSymbol', 'setInstrument', 'resolveSymbols',
+  'chart', 'runRadar', 'runCalendar', 'exportIcs', 'addToCalendar',
   'saveThesis', 'addJournal', 'deleteJournal', 'saveAlert', 'deleteAlert',
   'watchAdd', 'watchUpdate', 'watchRemove',
   'setSettings', 'setApiKey', 'clearApiKey', 'testApiKey',
   'exportPositions', 'exportTransactions', 'backup', 'restore', 'resetAll',
   'openExternal', 'showDataFolder', 'appInfo', 'meta',
-  'refreshEarnings', 'setEarningsDate', 'earningsReaction', 'setRiskClass', 'computeRisk', 'profileFor',
+  'refreshEarnings', 'setEarningsDate', 'earningsReaction', 'fundamentals', 'earningsDigest', 'earningsSummary', 'setRiskClass', 'computeRisk', 'profileFor',
   'distributeSavings', 'rebalancePlan', 'riskReport', 'behaviorReport', 'monthlyReturns', 'chartEvents', 'chartOverlay', 'eventHeadlines', 'decisionCheck', 'saveDecision',
   'previewTranches', 'savePlan', 'deletePlan', 'weeklyReview', 'reportData', 'exportReport', 'reportReady',
   'devilsAdvocate', 'testConnections',

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0 – 2026-12-21
+
+### Neu
+
+- **Kennzahlen neben These und Journal:** Wachstum, Margen, Eigenkapitalrendite, Bewertung und Verschuldung, jeweils neben dem Median der 40 größten US-gelisteten Werte derselben Branche. Dazu die letzten fünf Quartale mit Umsatz, Wachstum zum Vorjahr, Brutto- und Nettomarge. Ein Klick übernimmt die heutigen Werte als *Ausgangslage* in die These. *Ausgangswerte festhalten* speichert sie und zeigt später daneben, was sich seit der These verändert hat. Kennzahlen lassen sich als Vorschlag in die Kennzahlen der These übernehmen.
+- **Quartalszahlen aufbereitet:** Umsatz und Gewinn je Aktie gegen die Erwartung der Analysten, Wachstum zum Vorjahresquartal, Margen gegen Vorquartal und Vorjahr, Erwartung fürs nächste Quartal, Kursreaktion, Bilanz der letzten vier Quartale und Schlagzeilen rund um die Veröffentlichung. „Review schreiben“ füllt das Journal mit diesen Zahlen und den Kennzahlen und Kill-Kriterien der These. Mit Claude-Key auf Wunsch eine kurze Zusammenfassung, nur aus diesen Zahlen und Schlagzeilen, mit Bezug zur These.
+- **Kalender:** Stufe *Nur Top* mit den Zinsentscheiden von Fed, EZB und BoJ (wählbar: BoE, SNB, US-Inflation, US-Arbeitsmarktbericht) und den Quartalszahlen deiner großen Positionen (ab 5 % Depotanteil, einstellbar), diese mit drei Punkten. *Monat* als zweite Ansicht neben der Liste. Jeder Termin lässt sich mit *Zum eigenen Kalender hinzufügen* in den Kalender des Systems oder in Google Kalender übernehmen. Der Export als .ics folgt dem gewählten Filter.
+- **Vorschläge beim Tippen** in der Watchlist und bei der Buchung von Hand: eigene Positionen, Watchlist, eine eingebaute Liste von rund 150 verbreiteten Aktien, ETFs und Kryptowährungen und die Online-Suche. Die Auswahl übernimmt Name, ISIN, WKN und Kurssymbol, das Datum steht auf heute und der letzte Kurs ist schon eingetragen (alles änderbar).
+
 ## 1.3.1 – 2026-12-21
 
 ### Behoben

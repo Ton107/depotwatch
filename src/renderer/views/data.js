@@ -2,8 +2,9 @@ import { h, clear } from '../lib/dom.js';
 import { date, TYPE_NAMES, CLASS_NAMES, num, price, money } from '../lib/format.js';
 import { card, attempt, readFile, logo, confirmBox, toast } from '../lib/ui.js';
 import { symbolDialog, domainDialog } from './position.js';
+import { securityPicker } from '../lib/picker.js';
 
-const txForm = { date: '', type: 'BUY', isin: '', name: '', shares: '', price: '', amount: '', fee: '', tax: '', assetClass: 'STOCK' };
+const txForm = { date: '', type: 'BUY', isin: '', name: '', query: '', pick: null, quote: null, shares: '', price: '', amount: '', fee: '', tax: '', assetClass: 'STOCK' };
 let txFilter = '';
 
 /** Drop zone + file picker. Used on the welcome screen too. */
@@ -69,13 +70,35 @@ export function render(root, s, ctx) {
 
   // manual transaction
   const f = txForm;
+  if (!f.date) f.date = s.today; // today by default, can be changed
   const isTrade = ['BUY', 'SELL'].includes(f.type);
+  const withSecurity = ['BUY', 'SELL', 'DIVIDEND', 'TRANSFER_IN', 'TRANSFER_OUT'].includes(f.type);
+  const picker = securityPicker({
+    ctx, value: f.query || f.name,
+    onInput: (t) => { f.query = t; },
+    onPick: async (it) => {
+      Object.assign(f, { pick: it, isin: it.isin || it.key || it.symbol || '', name: it.name, assetClass: it.assetClass || f.assetClass, quote: null });
+      ctx.rerender();
+      const q = await ctx.api.quickQuote({ symbol: it.symbol, isin: it.isin }).catch(() => null);
+      f.quote = q;
+      if (q && Number.isFinite(q.priceBase) && ['BUY', 'SELL', 'TRANSFER_IN', 'TRANSFER_OUT'].includes(f.type)) f.price = String(Math.round(q.priceBase * (q.priceBase < 10 ? 10000 : 100)) / (q.priceBase < 10 ? 10000 : 100));
+      ctx.rerender();
+    },
+  });
+  const pickedInfo = f.pick ? h('div', { class: 'picked small' }, logo(f.pick),
+    h('div', null, h('b', null, f.pick.name), h('span', { class: 'sub' }, [f.pick.isin, f.pick.wkn && `WKN ${f.pick.wkn}`, f.pick.symbol].filter(Boolean).join(' · '))),
+    h('div', { class: 'grow' }),
+    f.quote ? h('span', { class: 'mute' }, `Letzter Kurs ${price(f.quote.price, f.quote.currency)}${f.quote.currency !== s.base && Number.isFinite(f.quote.priceBase) ? ` = ${price(f.quote.priceBase, s.base)}` : ''}, als Kurs vorausgefüllt`) : h('span', { class: 'mute' }, 'Kurs wird geladen …')) : null;
   root.append(card('Buchung von Hand erfassen', null, h('div', { class: 'form' },
     h('div', { class: 'form-row' },
       h('label', { class: 'field' }, 'Datum', h('input', { type: 'date', value: f.date, oninput: (e) => { f.date = e.target.value; } })),
       h('label', { class: 'field' }, 'Art', h('select', { onchange: (e) => { f.type = e.target.value; ctx.rerender(); } }, Object.entries(TYPE_NAMES).map(([v, l]) => h('option', { value: v, selected: f.type === v }, l)))),
-      ['BUY', 'SELL', 'DIVIDEND', 'TRANSFER_IN', 'TRANSFER_OUT'].includes(f.type) ? h('label', { class: 'field' }, 'ISIN oder Symbol', h('input', { type: 'text', value: f.isin, placeholder: 'z. B. US0378331005 oder BTC', oninput: (e) => { f.isin = e.target.value.trim().toUpperCase(); } })) : null,
-      ['BUY', 'SELL', 'DIVIDEND', 'TRANSFER_IN', 'TRANSFER_OUT'].includes(f.type) ? h('label', { class: 'field' }, 'Name', h('input', { type: 'text', value: f.name, oninput: (e) => { f.name = e.target.value; } })) : null),
+    ),
+    withSecurity ? h('div', { class: 'field' }, h('span', null, 'Wertpapier'), picker) : null,
+    withSecurity ? pickedInfo : null,
+    withSecurity ? h('div', { class: 'form-row' },
+      h('label', { class: 'field' }, 'ISIN oder Symbol', h('input', { type: 'text', value: f.isin, placeholder: 'z. B. US0378331005 oder BTC', oninput: (e) => { f.isin = e.target.value.trim().toUpperCase(); } })),
+      h('label', { class: 'field' }, 'Name', h('input', { type: 'text', value: f.name, oninput: (e) => { f.name = e.target.value; } }))) : null,
     h('div', { class: 'form-row' },
       isTrade || f.type.startsWith('TRANSFER') ? h('label', { class: 'field' }, 'Stück', h('input', { type: 'number', step: 'any', min: '0', value: f.shares, oninput: (e) => { f.shares = e.target.value; } })) : null,
       isTrade || f.type.startsWith('TRANSFER') ? h('label', { class: 'field' }, 'Kurs (€)', h('input', { type: 'number', step: 'any', min: '0', value: f.price, oninput: (e) => { f.price = e.target.value; } })) : null,
@@ -91,7 +114,7 @@ export function render(root, s, ctx) {
           date: f.date + 'T12:00:00Z', type: f.type, key: f.isin, isin, name: f.name, assetClass: isTrade ? f.assetClass : '',
           shares: Number(f.shares) || 0, price: Number(f.price) || 0, amount: Number(f.amount) || 0, fee: Number(f.fee) || 0, tax: Number(f.tax) || 0, currency: s.base,
         }), 'Buchung gespeichert');
-        if (ok) Object.assign(f, { shares: '', price: '', amount: '', fee: '', tax: '' });
+        if (ok) Object.assign(f, { shares: '', price: '', amount: '', fee: '', tax: '', pick: null, quote: null, query: '', isin: '', name: '' });
       } }, 'Speichern'),
       h('span', { class: 'mute small' }, 'Tipp: Aktiensplit als „Einlieferung“ der zusätzlichen Stücke zum Kurs 0 erfassen.')))));
 

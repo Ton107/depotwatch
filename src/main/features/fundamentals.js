@@ -1,0 +1,181 @@
+'use strict';
+/**
+ * Engine methods for company figures next to the thesis and the journal: figures with the
+ * industry median, the digest of the last results and, with an API key, a short summary by
+ * Claude. Mixed into Engine.prototype.
+ */
+const F = require('../../core/fundamentals');
+const { tradingViewCandidates } = require('../../core/symbols');
+const cal = require('../../core/calendar');
+
+const FRESH = 12 * 3600e3;          // company figures
+const PEERS_FRESH = 7 * 864e5;      // industry medians
+const SUMMARY_SCHEMA = {
+  type: 'object',
+  properties: {
+    kurzfazit: { type: 'string' },
+    punkte: { type: 'array', items: { type: 'string' } },
+    ausblick: { type: 'string' },
+    these: { type: 'array', items: { type: 'string' } },
+    fragen: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['kurzfazit', 'punkte', 'ausblick', 'these', 'fragen'],
+};
+
+module.exports = {
+  fundCache() {
+    if (!this.fund) this.fund = this.store.get('cache-fundamentals', { bySymbol: {}, industries: {}, columns: null, summaries: {} });
+    this.fund.summaries ||= {};
+    return this.fund;
+  },
+
+  saveFund() { this.store.set('cache-fundamentals', this.fund); },
+
+  /** Figures, industry comparison and suggestions for one position (or a closed one). */
+  async fundamentals(key, { force = false } = {}) {
+    const ins = this.instruments[key];
+    if (!ins) throw new Error('Unbekannte Position');
+    if (ins.assetClass && ins.assetClass !== 'STOCK') return { key, unsupported: 'Für ETFs, Fonds und Kryptowährungen gibt es keine Unternehmenskennzahlen.' };
+    const symbol = ins.symbol;
+    if (!symbol) return { key, unsupported: 'Ohne Kurssymbol findet Depotwatch keine Kennzahlen. Ordne der Position ein Kurssymbol zu.' };
+    const c = this.fundCache();
+    let rec = c.bySymbol[symbol];
+    let error = '';
+    if (force || !rec || Date.now() - rec.at > FRESH) {
+      try {
+        rec = await this._loadFundamentals(symbol);
+        c.bySymbol[symbol] = rec;
+        this.saveFund();
+        this.health.fundamentals = { ok: true, at: Date.now(), msg: `${ins.displayName || ins.name}: ${rec.data.sources.join(' + ')}` };
+      } catch (e) {
+        error = String(e.message || e);
+        this.health.fundamentals = { ok: false, at: Date.now(), msg: error };
+        if (!rec) return { key, symbol, error: `Kennzahlen nicht erreichbar (${error}).` };
+      }
+    }
+    const peers = rec.data.industry ? await this._peers(rec.data.industry, rec.data.sector).catch(() => null) : null;
+    const name = ins.displayName || ins.name;
+    return {
+      key, symbol, name, at: rec.at, stale: Boolean(error), error: error ? `Neue Kennzahlen gerade nicht erreichbar, gezeigt wird der Stand vom ${new Date(rec.at).toLocaleDateString('de-DE')}.` : '',
+      data: rec.data, peers,
+      rows: F.compare(rec.data, peers).map((r) => ({ ...r, relText: F.relText(r) })),
+      kpis: F.kpiSuggestions(rec.data),
+      block: F.thesisBlock(rec.data, peers, { day: new Date().toLocaleDateString('de-DE'), name }),
+      baseline: this.theses[key]?.baseline || null,
+    };
+  },
+
+  async _loadFundamentals(symbol) {
+    const c = this.fundCache();
+    const tickers = tradingViewCandidates(symbol);
+    const cols = Array.isArray(c.columns) && c.columns.length >= 8 ? c.columns : F.TV_FUND;
+    const [tv, yh] = await Promise.all([
+      tickers.length ? this.svc.tradingview.scan(tickers, cols).catch((e) => ({ error: e })) : null,
+      this.svc.yahoo.fundamentals ? this.svc.yahoo.fundamentals(symbol).catch((e) => ({ error: e })) : null,
+    ]);
+    let row = null;
+    if (tv && !tv.error) {
+      row = tickers.map((t) => tv.data?.[t]).find((v) => v && (v.industry || v.market_cap_basic)) || null;
+      if (Array.isArray(tv.valid) && tv.valid.length >= 8 && tv.valid.length < cols.length) c.columns = tv.valid;
+    }
+    const data = F.combine(F.fromTradingView(row), yh && !yh.error ? F.fromYahoo(yh) : null);
+    if (!data || (!Object.values(data.m).some(Number.isFinite) && !data.quarters.length)) {
+      const why = [tv?.error && `TradingView: ${tv.error.message}`, yh?.error && `Yahoo: ${yh.error.message}`].filter(Boolean).join(' · ');
+      throw new Error(why || 'keine Daten zu diesem Wert');
+    }
+    return { at: Date.now(), data };
+  },
+
+  /** Median of the 40 largest US-listed companies of the industry (the sector if the industry is small). */
+  async _peers(industry, sector) {
+    const c = this.fundCache();
+    const hit = c.industries[industry];
+    if (hit && Date.now() - hit.at < PEERS_FRESH) return hit;
+    const valid = new Set(Array.isArray(c.columns) ? c.columns : F.TV_FUND);
+    const columns = F.TV_PEER.filter((x) => x === 'name' || valid.has(x));
+    let rows = await this.svc.tradingview.screen({ market: 'america', filter: [{ left: 'industry', operation: 'equal', right: industry }], columns, range: [0, 40] });
+    let scope = 'industry';
+    if (rows.length < 6 && sector) {
+      rows = await this.svc.tradingview.screen({ market: 'america', filter: [{ left: 'sector', operation: 'equal', right: sector }], columns, range: [0, 60] });
+      scope = 'sector';
+    }
+    const pm = F.peerMedian(rows);
+    const out = { at: Date.now(), name: scope === 'industry' ? industry : F.sectorName(sector), scope, n: pm.n, median: pm.median, names: rows.slice(0, 8).map((r) => r.name || r.ticker).filter(Boolean) };
+    c.industries[industry] = out;
+    this.saveFund();
+    return out;
+  },
+
+  /** Digest of the last results with the headlines around the release day. */
+  async earningsDigest(key) {
+    const ins = this.instruments[key];
+    if (!ins) throw new Error('Unbekannte Position');
+    const name = ins.displayName || ins.name;
+    const rec = this.earningsOf(ins.symbol) || {};
+    const [fund, reaction] = await Promise.all([
+      this.fundamentals(key).catch(() => null),
+      this.earningsReaction(key).catch(() => null),
+    ]);
+    const digest = F.earningsDigest({ fund: fund?.data, earnings: rec, reaction, name });
+    let headlines = [];
+    if (rec.last) {
+      this._earnNews ||= new Map();
+      const ck = `${ins.symbol}|${cal.localDay(rec.last)}`;
+      if (this._earnNews.has(ck)) headlines = this._earnNews.get(ck);
+      else {
+        try {
+          headlines = await this.svc.news.headlines(name, { topic: 'earnings', day: cal.localDay(rec.last), span: [-1, 4], lang: this.settings.radar?.newsLang || 'de', max: 8 });
+          this._earnNews.set(ck, headlines);
+        } catch { headlines = []; }
+      }
+    }
+    const day = rec.last ? cal.localDay(rec.last) : '';
+    return {
+      ...digest, key, symbol: ins.symbol, headlines, releaseDay: day,
+      summary: this.fundCache().summaries[`${ins.symbol}|${day}`] || null,
+      text: F.digestText(digest, { thesis: this.theses[key] }),
+      fundError: fund?.error || '',
+    };
+  },
+
+  /** Claude writes a short, sourced summary of the results; cached per release. */
+  async earningsSummary(key) {
+    const apiKey = this.secrets.getApiKey();
+    if (!apiKey) throw new Error('Für die Zusammenfassung braucht Depotwatch deinen Claude-API-Key (Einstellungen).');
+    const d = await this.earningsDigest(key);
+    if (!d.points.length && !d.headlines.length) throw new Error('Zu diesen Quartalszahlen liegen noch keine Daten vor.');
+    const t = this.theses[key] || {};
+    const prompt = `Fasse die letzten Quartalszahlen von ${d.name}${d.day ? ` vom ${new Date(d.day).toLocaleDateString('de-DE')}` : ''} für einen langfristigen Anleger zusammen.
+
+Zahlen (aus Datenquellen, verlässlich):
+${d.points.map((p) => '- ' + p).join('\n') || '- keine'}
+
+Schlagzeilen rund um die Veröffentlichung (können Meinungen enthalten):
+${d.headlines.map((h) => '- ' + h.title).join('\n') || '- keine'}
+
+Investment-These des Anlegers:
+${(t.thesis || 'keine').slice(0, 1200)}
+Kennzahlen der These: ${(t.kpis || []).join('; ') || 'keine'}
+Kill-Kriterien: ${(t.kill || []).join('; ') || 'keine'}
+
+Regeln: Deutsch, sachlich, kurz. Nutze nur die Zahlen und Schlagzeilen oben, erfinde keine Zahlen. Eine Prognose des Unternehmens selbst nennst du nur, wenn eine Schlagzeile sie erwähnt, und sagst dann, dass sie aus einer Schlagzeile stammt. Keine Kauf- oder Verkaufsempfehlung.
+- kurzfazit: ein bis zwei Sätze, was diese Zahlen insgesamt zeigen.
+- punkte: drei bis fünf wichtigste Punkte.
+- ausblick: was über die nächsten Quartale bekannt ist (Erwartungen der Analysten, ggf. Prognose aus den Schlagzeilen), oder "Dazu liegen keine Angaben vor."
+- these: zu jeder Kennzahl und jedem Kill-Kriterium der These ein kurzer Satz, ob die Zahlen sie berühren; leer, wenn es keine These gibt.
+- fragen: zwei bis drei Fragen, die sich der Anleger jetzt stellen sollte.`;
+    const answer = await this.svc.claude.completeJson({ apiKey, model: this.settings.claude?.model, prompt, schema: SUMMARY_SCHEMA, maxTokens: 1500 });
+    const j = typeof answer === 'object' ? answer : {};
+    const str = (x, n) => String(x || '').trim().slice(0, n);
+    const arr = (x, k, n) => (Array.isArray(x) ? x : []).map((v) => str(v, n)).filter(Boolean).slice(0, k);
+    const summary = { at: Date.now(), kurzfazit: str(j.kurzfazit, 500), punkte: arr(j.punkte, 6, 300), ausblick: str(j.ausblick, 500), these: arr(j.these, 10, 300), fragen: arr(j.fragen, 4, 250) };
+    if (!summary.kurzfazit && !summary.punkte.length) throw new Error('Claude hat keine verwertbare Zusammenfassung geliefert.');
+    this.health.claude = { ok: true, at: Date.now(), msg: 'Quartalszahlen zusammengefasst' };
+    const c = this.fundCache();
+    c.summaries[`${d.symbol}|${d.releaseDay}`] = summary;
+    const keys = Object.keys(c.summaries);
+    if (keys.length > 80) for (const k of keys.slice(0, keys.length - 80)) delete c.summaries[k];
+    this.saveFund();
+    return summary;
+  },
+};

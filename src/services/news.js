@@ -47,10 +47,12 @@ const LOCALES = {
 async function headlines(name, opts = {}) {
   const L = LOCALES[opts.lang] || LOCALES.de;
   const clean = String(name).replace(/\((acc|dist|adr|a|b|c)\)/gi, '').replace(/\s+/g, ' ').trim();
-  const q = opts.assetClass === 'STOCK' ? `"${clean}" ${L.stock}` : `"${clean}"`;
+  const topic = opts.topic === 'earnings' ? (opts.lang === 'en' ? ' (earnings OR results OR guidance OR outlook)' : ' (Quartalszahlen OR Zahlen OR Prognose OR Ausblick)') : '';
+  const q = (opts.assetClass === 'STOCK' && !topic ? `"${clean}" ${L.stock}` : `"${clean}"`) + topic;
   // a past day: search the day itself and the day before (news from the evening before often explains the move)
   const shift = (k, n) => new Date(Date.parse(k + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
-  const when = opts.day ? ` after:${shift(opts.day, -2)} before:${shift(opts.day, 1)}` : ` when:${opts.days || 7}d`;
+  const [a, b] = Array.isArray(opts.span) ? opts.span : [-2, 1];
+  const when = opts.day ? ` after:${shift(opts.day, a)} before:${shift(opts.day, b)}` : ` when:${opts.days || 7}d`;
   const url = `https://news.google.com/rss/search?q=${encodeURIComponent(q + when)}&hl=${L.hl}&gl=${L.gl}&ceid=${L.ceid}`;
   const r = await request(url, { timeout: 15000 });
   if (!r.ok) throw new Error(`Google News: HTTP ${r.status}`);

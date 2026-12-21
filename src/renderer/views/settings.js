@@ -56,6 +56,13 @@ export function render(root, s, ctx) {
           const on = st.calendar.countries.includes(c);
           return h('button', { class: 'chip', type: 'button', 'aria-pressed': String(on), onclick: () => save({ calendar: { countries: on ? st.calendar.countries.filter((x) => x !== c) : [...st.calendar.countries, c] } }) }, l);
         }))),
+      h('div', { class: 'field' }, h('span', { class: 'small mute' }, 'Top-Termine im Kalender (Filter „Nur Top“, drei Punkte)'), h('div', { class: 'chips' },
+        [['fed', 'Fed-Zinsentscheid'], ['ezb', 'EZB-Zinsentscheid'], ['boj', 'BoJ-Zinsentscheid'], ['boe', 'BoE-Zinsentscheid'], ['snb', 'SNB-Zinsentscheid'], ['cpi', 'US-Inflation'], ['nfp', 'US-Arbeitsmarktbericht']].map(([c, l]) => {
+          const cur = st.calendar.top || ['fed', 'ezb', 'boj'];
+          const on = cur.includes(c);
+          return h('button', { class: 'chip', type: 'button', 'aria-pressed': String(on), onclick: () => save({ calendar: { top: on ? cur.filter((x) => x !== c) : [...cur, c] } }) }, l);
+        }))),
+      h('div', { class: 'form-row' }, numberField('Quartalszahlen sind Top ab … % Depotanteil', st.calendar.topEarningsWeight ?? 5, (v) => save({ calendar: { topEarningsWeight: Math.max(0, Math.min(100, v || 0)) } }), { min: 0, max: 100, step: 0.5 })),
       h('label', { class: 'field' }, 'Dein Fokus für die Einordnung der Termine (nur mit Claude)',
         h('textarea', { value: st.calendar.focus, onchange: (e) => save({ calendar: { focus: e.target.value.slice(0, 600) } }) }))))));
 

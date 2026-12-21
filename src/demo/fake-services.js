@@ -127,6 +127,18 @@ const yahoo = {
     await sleep(2);
     return { website: '', family: /EUNL|SXR8|VWCE/.test(symbol) ? 'iShares' : '', longName: '' };
   },
+  async fundamentals(symbol) {
+    await sleep(2);
+    if (!/NVDA|GOOGL|SAP|ALV|SHL/.test(symbol)) return null;
+    const r = seeded(symbol + ':yh');
+    const q = (k) => { const d = new Date(); d.setUTCMonth(Math.floor(d.getUTCMonth() / 3) * 3 - 3 * k, 0); return Math.floor(d.getTime() / 1000); };
+    const history = [3, 2, 1, 0].map((k) => { const est = 0.8 + r() * 1.5; const act = est * (0.97 + r() * 0.12); return { quarter: { raw: q(k + 1) }, epsActual: { raw: act }, epsEstimate: { raw: est }, surprisePercent: { raw: act / est - 1 } }; });
+    return {
+      financialData: { recommendationKey: 'buy', numberOfAnalystOpinions: { raw: 38 }, financialCurrency: 'USD' },
+      earningsHistory: { history },
+      earningsTrend: { trend: [{ period: '0q', earningsEstimate: { avg: { raw: 1.2 + r() }, numberOfAnalysts: { raw: 30 } }, revenueEstimate: { avg: { raw: 2e10 + r() * 3e10 }, growth: { raw: 0.05 + r() * 0.4 } } }, { period: '0y', revenueEstimate: { growth: { raw: 0.06 + r() * 0.3 } } }] },
+    };
+  },
   async earningsInfo(symbol) {
     const r = seeded(symbol + 'e')();
     return { calendarEvents: { earnings: { earningsDate: [{ raw: Math.floor(Date.now() / 1000) + Math.floor(10 + r * 70) * 86400 }], earningsAverage: { raw: 1.1 }, revenueAverage: { raw: 5e9 } } } };
@@ -181,9 +193,10 @@ function fakeEarnings(ticker, figures) {
   const recent = /ALV|SHL/.test(ticker);
   const next = Math.floor(weekday(Date.now() + Math.floor(recent ? 85 : 20 + r() * 60) * 864e5) / 1000);
   const last = fakeLastEarnings(earnCode(ticker));
-  const eps = Math.round((0.6 + r() * 4) * 100) / 100;
+  const ff = fakeFund(ticker); // same figures as the fundamentals of the demo
+  const eps = ff ? ff.earnings_per_share_diluted_fq_h[0] : Math.round((0.6 + r() * 4) * 100) / 100;
   const est = Math.round(eps * (0.9 + r() * 0.16) * 100) / 100;
-  const rev = Math.round((2 + r() * 40) * 1e9);
+  const rev = ff ? ff.total_revenue_fq : Math.round((2 + r() * 40) * 1e9);
   const revEst = Math.round(rev * (0.96 + r() * 0.06));
   const out = { earnings_release_next_date: next, earnings_release_date: last };
   if (figures) Object.assign(out, {
@@ -195,7 +208,58 @@ function fakeEarnings(ticker, figures) {
   return out;
 }
 
+// invented company figures for the demo (TradingView screener columns)
+const FAKE_INDUSTRY = { NVDA: ['Electronic Technology', 'Semiconductors'], GOOGL: ['Technology Services', 'Internet Software/Services'], SAP: ['Technology Services', 'Packaged Software'], ALV: ['Finance', 'Multi-Line Insurance'], SHL: ['Health Technology', 'Medical Specialties'], MSFT: ['Technology Services', 'Packaged Software'], ASML: ['Electronic Technology', 'Electronic Production Equipment'] };
+function fakeFund(ticker) {
+  const code = ticker.split(':')[1] || ticker;
+  const ind = FAKE_INDUSTRY[code];
+  if (!ind) return null;
+  const r = seeded(ticker + ':fund');
+  const growthQ = code === 'NVDA' ? 0.12 : 0.02 + r() * 0.03;
+  const gm = code === 'ALV' ? null : code === 'NVDA' ? 0.73 : 0.45 + r() * 0.3;
+  const nm = code === 'NVDA' ? 0.54 : 0.08 + r() * 0.15;
+  const rev = []; let x = (2 + r() * 30) * 1e9;
+  for (let i = 0; i < 12; i++) { rev.push(Math.round(x)); x /= 1 + growthQ * (0.7 + r() * 0.6); }
+  const gp = gm ? rev.map((v, i) => Math.round(v * (gm - i * 0.004 + (r() - 0.5) * 0.01))) : undefined;
+  const ni = rev.map((v, i) => Math.round(v * (nm - i * 0.003 + (r() - 0.5) * 0.01)));
+  const shares = 1e9 * (1 + r() * 3);
+  const eps = ni.map((v) => Math.round((v / shares) * 100) / 100);
+  const ttmNow = rev.slice(0, 4).reduce((a, b) => a + b, 0), ttmPrev = rev.slice(4, 8).reduce((a, b) => a + b, 0);
+  const qEnd = new Date(); qEnd.setUTCMonth(Math.floor(qEnd.getUTCMonth() / 3) * 3 - 3, 0);
+  return {
+    sector: ind[0], industry: ind[1], market_cap_basic: rev[0] * 4 * (5 + r() * 20), fundamental_currency_code: /^(NASDAQ|NYSE)/.test(ticker) ? 'USD' : 'EUR',
+    price_earnings_ttm: 15 + r() * 40, price_earnings_forward_fy: 12 + r() * 30, price_revenue_ttm: 2 + r() * 20,
+    gross_margin: gm ? gm * 100 : undefined, operating_margin: (nm + 0.06) * 100, after_tax_margin: nm * 100, free_cash_flow_margin_ttm: (nm * 0.9) * 100,
+    return_on_equity: 8 + r() * 40, debt_to_equity: 0.1 + r() * 1.2, dividend_yield_recent: code === 'ALV' ? 4.6 : r() * 2,
+    total_revenue_yoy_growth_ttm: (ttmNow / ttmPrev - 1) * 100, total_revenue_yoy_growth_fq: (rev[0] / rev[4] - 1) * 100,
+    earnings_per_share_diluted_yoy_growth_ttm: (ttmNow / ttmPrev - 1) * 115, earnings_per_share_diluted_yoy_growth_fq: (eps[0] / eps[4] - 1) * 100,
+    total_revenue_fq: rev[0], total_revenue_fq_h: rev, gross_profit_fq_h: gp, net_income_fq_h: ni, earnings_per_share_diluted_fq_h: eps,
+    fiscal_period_end_fq: Math.floor(qEnd.getTime() / 1000),
+    price_target_average: undefined, recommendation_buy: 20 + Math.floor(r() * 20), recommendation_hold: Math.floor(r() * 10), recommendation_sell: Math.floor(r() * 3), recommendation_total: 40,
+  };
+}
+function fakePeers(industry) {
+  const r = seeded(industry + ':peers');
+  return Array.from({ length: 30 }, (_, i) => ({
+    ticker: 'NYSE:P' + i, name: 'Vergleichswert ' + (i + 1), market_cap_basic: 1e12 / (i + 1),
+    gross_margin: /Insurance/.test(industry) ? undefined : 30 + r() * 35, operating_margin: 8 + r() * 22, after_tax_margin: 5 + r() * 18, free_cash_flow_margin_ttm: 4 + r() * 18,
+    return_on_equity: 6 + r() * 22, debt_to_equity: 0.2 + r() * 1.3, total_revenue_yoy_growth_ttm: -2 + r() * 18, earnings_per_share_diluted_yoy_growth_ttm: -10 + r() * 35,
+    price_earnings_ttm: 12 + r() * 30, price_earnings_forward_fy: 10 + r() * 24, price_sales_ratio: 1 + r() * 8, dividend_yield_recent: r() * 3,
+  }));
+}
+
 const tradingview = {
+  async scan(tickers, columns) {
+    await sleep(2);
+    const data = {};
+    for (const t of tickers) { const f = fakeFund(t); if (f) data[t] = Object.fromEntries(columns.map((c) => [c, f[c]])); }
+    return { data, valid: columns };
+  },
+  async screen({ filter = [], columns }) {
+    await sleep(2);
+    const ind = filter.find((f) => f.left === 'industry' || f.left === 'sector')?.right || '';
+    return fakePeers(ind).map((row) => ({ ticker: row.ticker, ...Object.fromEntries(columns.map((c) => [c, row[c]])) }));
+  },
   async economicCalendar(fromMs, toMs) { await sleep(2); return macroEvents(fromMs, toMs); },
   async earnings(tickers, { figures = true } = {}) {
     await sleep(2);
@@ -268,6 +332,16 @@ const claude = {
     throw new Error('Demo: kein echter API-Key');
   },
   async completeJson(opts) {
+    if (/Quartalszahlen von/.test(opts.prompt)) {
+      await sleep(300);
+      return {
+        kurzfazit: 'Umsatz und Gewinn lagen über den Erwartungen der Analysten, das Wachstum zum Vorjahr bleibt hoch. Die Marge ist stabil.',
+        punkte: ['Der Umsatz übertraf die Erwartung leicht, der Gewinn je Aktie deutlicher.', 'Die Bruttomarge liegt auf dem Niveau des Vorquartals.', 'Der Markt reagierte mit einem Kursplus.'],
+        ausblick: 'Analysten erwarten fürs nächste Quartal weiteres Umsatzwachstum. Eine Prognose des Unternehmens nennen die Schlagzeilen nicht.',
+        these: ['Bruttomarge: unverändert hoch, die These wird nicht berührt.'],
+        fragen: ['Ist das Wachstum breit verteilt oder hängt es an wenigen Großkunden?', 'Würdest du zum heutigen Kurs nachkaufen?'],
+      };
+    }
     return JSON.parse(await this.complete(opts));
   },
 };

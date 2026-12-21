@@ -12,6 +12,7 @@ const { buildHistory, sliceReturns, benchmarkByPosition, downsample, dayKey } = 
 const { estimateYear } = require('../core/tax');
 const { chooseYahooSymbol, cryptoSymbol, tradingViewCandidates, isinRegion } = require('../core/symbols');
 const { guessDomain } = require('../core/domains');
+const catalog = require('../core/catalog');
 const radarCore = require('../core/radar');
 const cal = require('../core/calendar');
 const { evaluateAlerts } = require('../core/alerts');
@@ -76,6 +77,7 @@ class Engine extends EventEmitter {
     this.earnings = s.get('cache-earnings', { at: 0, bySymbol: {}, diag: '' });
     this.earningsManual = s.get('earnings-manual', {});
     this.risk = s.get('cache-risk', { day: null, byKey: {} });
+    this.fund = null; // company figures, loaded on first use (features/fundamentals)
     // earnings used to live in the calendar cache; they are built from the earnings cache now
     if (Array.isArray(this.calendar.events)) this.calendar.events = this.calendar.events.filter((e) => e.kind !== 'earnings');
     this.recompute();
@@ -215,6 +217,57 @@ class Engine extends EventEmitter {
     return this.svc.yahoo.search(q);
   }
 
+  /**
+   * Suggestions while typing a name, ISIN, WKN or ticker: own positions and watchlist first,
+   * then the built-in list, then (online) Yahoo's search.
+   */
+  async suggestSecurities(q, { online = true } = {}) {
+    const query = String(q || '').trim().slice(0, 60);
+    if (query.length < 2) return [];
+    const logoOf = (domain) => (domain ? this.logos[domain] || '' : '');
+    const openKeys = new Set(this.ledger.open.map((p) => p.key));
+    const own = [
+      ...Object.values(this.instruments).map((i) => ({
+        name: i.displayName || i.name || i.key, isin: i.isin || '', symbol: i.symbol || '', assetClass: i.assetClass || '', key: i.key,
+        domain: i.domain || '', source: openKeys.has(i.key) ? 'Im Depot' : 'Früher im Depot',
+      })),
+      ...this.watchlist.map((w) => ({ name: w.name, isin: w.isin || '', symbol: w.symbol, assetClass: w.quoteType === 'ETF' ? 'FUND' : w.quoteType === 'CRYPTOCURRENCY' ? 'CRYPTO' : 'STOCK', key: w.isin || w.symbol, domain: w.domain || '', source: 'Watchlist' })),
+    ];
+    const local = catalog.search(query, own, 8).map((e) => {
+      const domain = e.domain || guessDomain(e.name, e.isin, e.assetClass);
+      return { ...e, domain, logo: logoOf(domain), source: e.source || 'Bekannt' };
+    });
+    if (!online) return local;
+    let web = [];
+    try {
+      const isin = catalog.isIsin(query.toUpperCase()) ? query.toUpperCase() : '';
+      const cls = (t) => (t === 'ETF' || t === 'MUTUALFUND' ? 'FUND' : t === 'CRYPTOCURRENCY' ? 'CRYPTO' : 'STOCK');
+      web = (await this.svc.yahoo.search(query)).filter((r) => ['EQUITY', 'ETF', 'MUTUALFUND', 'CRYPTOCURRENCY'].includes(r.quoteType))
+        .map((r) => {
+          const known = isin ? catalog.byIsin(isin) : null;
+          const domain = guessDomain(r.name, isin, cls(r.quoteType));
+          return { name: r.name, isin, wkn: catalog.wknOf(isin, known?.wkn), symbol: r.symbol, assetClass: cls(r.quoteType), key: isin || r.symbol, exchange: r.exchangeName || r.exchange, domain, logo: logoOf(domain), source: 'Online' };
+        });
+    } catch { /* offline: the local list is enough */ }
+    const have = new Set(local.map((e) => e.symbol).filter(Boolean));
+    return [...local, ...web.filter((w) => !have.has(w.symbol))].slice(0, 14);
+  }
+
+  /** Latest price for a picked security, in its currency and in the base currency. */
+  async quickQuote({ symbol, isin } = {}) {
+    let sym = String(symbol || '').trim();
+    if (!sym && isin) { try { sym = (await this.svc.yahoo.search(isin))[0]?.symbol || ''; } catch { /* no symbol */ } }
+    if (!sym) return null;
+    const q = await this.svc.yahoo.chart(sym, '1d', '5m');
+    if (!q?.price) return null;
+    const pair = fxPair(this.base, q.currency);
+    if (pair && !this.quotes[pair]) {
+      try { const fx = await this.svc.yahoo.chart(pair, '1d', '5m'); if (fx) this.quotes[pair] = { ...fx, points: [], fetched: Date.now() }; } catch { /* no rate */ }
+    }
+    const priceBase = toBase(q.price, q.currency, this.base, (p) => this.rateOf(p));
+    return { symbol: sym, name: q.name || '', price: q.price, currency: q.currency, priceBase: Number.isFinite(priceBase) ? priceBase : undefined, base: this.base, time: q.time || Date.now() };
+  }
+
   // ------------------------------------------------------------------ quotes
   async refreshQuotes() {
     // retry symbol lookups that failed for lack of a connection, at most every 10 minutes
@@ -341,7 +394,7 @@ class Engine extends EventEmitter {
     for (const [y, v] of Object.entries(this.ledger.years)) taxYears[y] = { ...v, estimate: estimateYear(v, this.settings.tax) };
 
     // earnings are always kept: they lie further out than the 30 days of macro events
-    const upcomingAll = cal.upcoming([...(this.calendar.events || []).filter((e) => e.kind !== 'earnings'), ...this.earningsEvents()]);
+    const upcomingAll = this.rankedEvents(positions);
     const keepIds = new Set([...upcomingAll.filter((e) => e.kind !== 'earnings').slice(0, 600), ...upcomingAll.filter((e) => e.kind === 'earnings')].map((e) => e.id));
     const upcomingEvents = upcomingAll.filter((e) => keepIds.has(e.id)).map((e) => ({ ...e, note: this.calendar.notes?.[e.id] || '' }));
     const radarItems = positions.map((r) => ({ key: r.key, name: r.name, logo: r.logo, weight: r.weight, ...(radarList[r.key] || { status: 'offen', heads: [], title: '' }) }));
@@ -745,9 +798,24 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
     this.changed();
   }
 
-  calendarIcs({ onlyImportant = false } = {}) {
-    const events = cal.upcoming([...this.calendar.events.filter((e) => e.kind !== 'earnings'), ...this.earningsEvents()]).filter((e) => !onlyImportant || e.importance >= 3 || e.kind === 'earnings')
-      .map((e) => ({ ...e, note: this.calendar.notes?.[e.id] || '' }));
+  /** Macro events and earnings, with top events and the importance of earnings by position size. */
+  rankedEvents(rows = this.positionRows()) {
+    const weights = Object.fromEntries(rows.map((r) => [r.key, r.weight]));
+    const c = this.settings.calendar || {};
+    return cal.rankEvents(cal.upcoming([...(this.calendar.events || []).filter((e) => e.kind !== 'earnings'), ...this.earningsEvents()]),
+      { top: Array.isArray(c.top) ? c.top : cal.TOP_DEFAULT, earningsWeight: Number.isFinite(c.topEarningsWeight) ? c.topEarningsWeight : 5, weights });
+  }
+
+  /** One event as a calendar file, for "add to my calendar". */
+  eventIcs(id) {
+    const e = this.rankedEvents().find((x) => x.id === id);
+    if (!e) throw new Error('Diesen Termin gibt es nicht mehr. Lade den Kalender neu.');
+    return { event: e, ics: cal.toIcs([{ ...e, note: this.calendar.notes?.[e.id] || '' }]) };
+  }
+
+  calendarIcs({ onlyImportant = false, level } = {}) {
+    const lvl = level || (onlyImportant ? 'important' : 'all');
+    const events = cal.byLevel(this.rankedEvents(), lvl).map((e) => ({ ...e, note: this.calendar.notes?.[e.id] || '' }));
     return cal.toIcs(events);
   }
 
@@ -784,7 +852,7 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
     if (!this.settings.notifications.calendarDay) return;
     const today = localDay();
     if (this.memo.notified.calendarDay === today) return;
-    const events = cal.upcoming([...this.calendar.events.filter((e) => e.kind !== 'earnings'), ...this.earningsEvents()]).filter((e) => e.day === today && (e.importance >= 3 || (e.kind === 'earnings' && !e.watch)));
+    const events = this.rankedEvents().filter((e) => e.day === today && (e.importance >= 3 || (e.kind === 'earnings' && !e.watch)));
     this.memo.notified.calendarDay = today;
     this.save('memo');
     if (events.length) this.notify('Heute wichtig', events.map((e) => `${e.time ? e.time + ' ' : ''}${e.title}`).join(' · ').slice(0, 300), { view: 'calendar' });
@@ -824,6 +892,7 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
       lastReview: t.lastReview || old.lastReview || null,
       lastOutcome: t.lastOutcome || old.lastOutcome || null,
       conviction: Math.max(1, Math.min(5, Number(t.conviction) || 3)),
+      baseline: cleanBaseline(t.baseline === undefined ? old.baseline : t.baseline),
       updatedAt: new Date().toISOString(),
     };
     this.save('theses');
@@ -855,12 +924,13 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
     });
   }
 
-  async watchAdd({ symbol, name, reason, decision = 'beobachten', targetPrice }) {
-    const sym = String(symbol || '').trim().toUpperCase();
+  async watchAdd({ symbol, name, reason, decision = 'beobachten', targetPrice, isin }) {
+    let sym = String(symbol || '').trim().toUpperCase();
+    if (!sym && isin) { try { sym = String((await this.svc.yahoo.search(isin))[0]?.symbol || '').toUpperCase(); } catch { /* below */ } }
     if (!sym) throw new Error('Symbol fehlt');
     let q = null;
     try { q = await this.svc.yahoo.chart(sym, '1d', '5m'); } catch { /* added without price */ }
-    const item = { id: uid(), symbol: sym, name: name || q?.name || sym, addedAt: new Date().toISOString(), priceAtAdd: q?.price || null, currency: q?.currency || '', quoteType: q?.type || '', reason: String(reason || '').slice(0, 4000), decision, domain: guessDomain(name || q?.name || '', sym, q?.type === 'ETF' ? 'FUND' : q?.type === 'CRYPTOCURRENCY' ? 'CRYPTO' : ''), ...(Number(targetPrice) > 0 ? { targetPrice: Number(targetPrice) } : {}) };
+    const item = { id: uid(), symbol: sym, ...(catalog.isIsin(isin) ? { isin } : {}), name: name || q?.name || sym, addedAt: new Date().toISOString(), priceAtAdd: q?.price || null, currency: q?.currency || '', quoteType: q?.type || '', reason: String(reason || '').slice(0, 4000), decision, domain: guessDomain(name || q?.name || '', sym, q?.type === 'ETF' ? 'FUND' : q?.type === 'CRYPTOCURRENCY' ? 'CRYPTO' : ''), ...(Number(targetPrice) > 0 ? { targetPrice: Number(targetPrice) } : {}) };
     if (q) this.quotes[sym] = { ...q, points: downsample(q.points, 120).map((p) => [p[0], p[1]]), fetched: Date.now() };
     this.watchlist.push(item);
     this.save('watchlist');
@@ -951,11 +1021,19 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
   }
 
   resetAll() {
-    for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'cache-quotes', 'cache-daily', 'cache-radar', 'cache-calendar', 'memo', 'import-log', 'plans', 'cache-earnings', 'earnings-manual', 'cache-risk', 'cache-macro-history']) this.store.remove(n);
+    for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'cache-quotes', 'cache-daily', 'cache-radar', 'cache-calendar', 'memo', 'import-log', 'plans', 'cache-earnings', 'earnings-manual', 'cache-risk', 'cache-macro-history', 'cache-fundamentals']) this.store.remove(n);
     this.macroHist = {};
     this._hist = null;
     this.load();
   }
+}
+
+/** Company figures saved with the thesis as its starting point. */
+function cleanBaseline(b) {
+  if (!b || typeof b !== 'object' || !b.m || typeof b.m !== 'object') return null;
+  const m = {};
+  for (const [k, v] of Object.entries(b.m)) if (/^[a-zA-Z]{1,20}$/.test(k) && Number.isFinite(v)) m[k] = v;
+  return { day: /^\d{4}-\d{2}-\d{2}$/.test(b.day || '') ? b.day : localDay(), m };
 }
 
 function fmtNum(v) {
@@ -969,6 +1047,7 @@ Object.assign(Engine.prototype,
   require('./features/decisions'),
   require('./features/reports'),
   require('./features/events'),
-  require('./features/logos'));
+  require('./features/logos'),
+  require('./features/fundamentals'));
 
 module.exports = { Engine, isIsin };

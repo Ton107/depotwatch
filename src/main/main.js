@@ -266,12 +266,24 @@ const API = {
   addTransaction: (t) => engine.addTransaction(t),
   deleteTransaction: (id) => engine.deleteTransaction(id),
   searchSymbols: (q) => engine.searchSymbols(String(q || '')),
+  suggestSecurities: (q, o) => engine.suggestSecurities(String(q || ''), o || {}),
+  quickQuote: (o) => engine.quickQuote(o || {}),
   setSymbol: (key, sym) => engine.setSymbol(key, sym),
   setInstrument: (key, patch) => engine.setInstrument(key, patch || {}),
   resolveSymbols: () => engine.resolveSymbols({ force: true }),
   chart: (q) => engine.chart(q || {}),
   runRadar: (o) => engine.runRadar(o || {}),
   runCalendar: () => engine.runCalendar(),
+  addToCalendar: async (id) => {
+    // a single-event .ics opened with the system calendar app, which asks where to put it
+    const { event, ics } = engine.eventIcs(String(id || ''));
+    const safe = event.title.replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60) || 'Termin';
+    const file = path.join(app.getPath('temp'), `Depotwatch ${safe} ${event.day}.ics`);
+    fs.writeFileSync(file, ics, 'utf8');
+    const err = await shell.openPath(file);
+    if (err) throw new Error('Der Kalender ließ sich nicht öffnen: ' + err);
+    return true;
+  },
   exportIcs: async (o) => saveDialog(`depotwatch-termine-${stamp()}.ics`, [{ name: 'Kalender', extensions: ['ics'] }], engine.calendarIcs(o || {})),
   saveThesis: (key, t) => engine.saveThesis(key, t || {}),
   addJournal: (e) => engine.addJournal(e || {}),
@@ -311,6 +323,9 @@ const API = {
   refreshEarnings: () => engine.refreshEarnings({ force: true }),
   setEarningsDate: (symbol, day) => engine.setEarningsDate(String(symbol || ''), day || null),
   earningsReaction: (key) => engine.earningsReaction(key),
+  fundamentals: (k, o) => engine.fundamentals(String(k || ''), o || {}),
+  earningsDigest: (k) => engine.earningsDigest(String(k || '')),
+  earningsSummary: (k) => engine.earningsSummary(String(k || '')),
   setRiskClass: (key, cls) => engine.setRiskClass(key, cls),
   computeRisk: () => engine.computeRisk({ force: true }),
   profileFor: (answers) => engine.profileFor(answers || {}),

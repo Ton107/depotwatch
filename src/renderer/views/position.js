@@ -2,6 +2,7 @@ import { h, clear, fill, link, icon } from '../lib/dom.js';
 import { money, pct, price, cls, num, date, holding, CLASS_NAMES, STATUS_NAMES, TYP_NAMES, TYPE_NAMES, RULE_TEXT, relDay, headline, big, todayKey, addMonths } from '../lib/format.js';
 import { kpi, logo, card, modal, attempt, confirmBox, toast, spinner, riskBadge, RISK_NAMES, STATUS_ICON, progress, seg } from '../lib/ui.js';
 import { chartCard } from '../lib/chartcard.js';
+import { fundCard, digestCard, primeDigest } from '../lib/fundcard.js';
 import { THESIS_TEMPLATES, thesisTemplate, suggestTemplate, JOURNAL_TEMPLATES, journalTemplate, REVIEW_OUTCOMES, KILL_STATES } from '../lib/templates.js';
 
 // unsaved form input survives background re-renders
@@ -68,7 +69,33 @@ export function render(root, s, ctx) {
   root.append(tabBar);
 
   if (tab === 'thesis') {
-    root.append(h('div', { class: 'grid2' }, thesisCard(s, ctx, key, item), journalCard(s, ctx, key, item, plan)));
+    const thesis = thesisCard(s, ctx, key, item);
+    const journal = journalCard(s, ctx, key, item, plan);
+    if (item.assetClass !== 'STOCK' || !ins?.symbol) {
+      root.append(h('div', { class: 'grid2' }, thesis, journal));
+      return;
+    }
+    // figures and the last results next to thesis and journal
+    const td = () => drafts.get('thesis:' + key);
+    const fund = fundCard(s, ctx, key, {
+      baseline: s.theses[key]?.baseline || td()?.baseline,
+      kpisTaken: td()?.kpis || [],
+      onAddText: (block) => { const d = td(); if (!d) return; d.thesis = d.thesis.trim() ? d.thesis.trimEnd() + '\n\n' + block : block; toast('In die These eingefügt. Speichern nicht vergessen.'); ctx.rerender(); },
+      onAddKpi: (k) => { const d = td(); if (!d) return; d.kpis.push(k); ctx.rerender(); },
+      onBaseline: async (b) => {
+        const d = td();
+        if (d) d.baseline = b;
+        const saved = s.theses[key];
+        if (saved?.thesis) await attempt(() => ctx.api.saveThesis(key, { ...saved, baseline: b }), 'Ausgangswerte gespeichert');
+        else { toast('Wird mit der These gespeichert.'); ctx.rerender(); }
+      },
+    });
+    const showDigest = Boolean(p?.earnings?.last);
+    const digest = showDigest ? digestCard(s, ctx, key, { hasKey: s.hasApiKey || ctx.api.demo, onReview: (dg) => writeReview(ctx, key, dg.text) }) : null;
+    const due = Boolean(p?.earnings?.reviewDue);
+    root.append(h('div', { class: 'thesis-layout' },
+      h('div', { class: 'stack' }, thesis, journal),
+      h('div', { class: 'stack' }, due ? [digest, fund] : [fund, digest])));
     return;
   }
   if (tab === 'tx') {
@@ -163,10 +190,22 @@ function earningsCard(s, ctx, p, ins) {
 }
 
 async function startEarningsReview(ctx, s, p) {
-  const reaction = await ctx.api.earningsReaction(p.key).catch(() => null);
-  const t = journalTemplate('earnings');
-  drafts.set('journal:' + p.key, { text: t.text({ name: p.name, position: p, earnings: p.earnings, thesis: s.theses[p.key], reaction }), kind: 'review', template: 'earnings', outcome: '' });
+  // the prepared figures when available, the plain template otherwise
+  const dg = await ctx.api.earningsDigest(p.key).catch(() => null);
+  let text = dg?.points?.length ? dg.text : '';
+  if (dg) primeDigest(p.key, dg);
+  if (!text) {
+    const reaction = await ctx.api.earningsReaction(p.key).catch(() => null);
+    text = journalTemplate('earnings').text({ name: p.name, position: p, earnings: p.earnings, thesis: s.theses[p.key], reaction });
+  }
   tabs.set(p.key, 'thesis');
+  writeReview(ctx, p.key, text);
+}
+
+/** Puts an earnings review into the journal draft and moves there. */
+function writeReview(ctx, key, text) {
+  const d = drafts.get('journal:' + key);
+  drafts.set('journal:' + key, { text: d?.text?.trim() && d.template !== 'earnings' ? d.text + '\n\n' + text : text, kind: 'review', template: 'earnings', outcome: '' });
   ctx.rerender();
   setTimeout(() => { const el = document.getElementById('journal-card'); el?.scrollIntoView({ behavior: 'smooth', block: 'start' }); el?.querySelector('textarea')?.focus(); }, 60);
 }
@@ -452,8 +491,10 @@ function journalCard(s, ctx, key, item, plan) {
   const p = s.positions.find((x) => x.key === key);
   const useTemplate = async (t) => {
     if (d.text.trim() && !(await confirmBox('Text ersetzen?', 'Der Entwurf wird durch die Vorlage ersetzt.', 'Ersetzen'))) return;
-    const reaction = t.id === 'earnings' ? await ctx.api.earningsReaction(key).catch(() => null) : null;
-    Object.assign(d, { text: t.text({ name: item.name, position: p, plan, earnings: p?.earnings, thesis: s.theses[key], reaction, drawdown: p?.risk?.fromHigh }), kind: t.kind, template: t.id, outcome: '' });
+    const dg = t.id === 'earnings' && item.assetClass === 'STOCK' ? await ctx.api.earningsDigest(key).catch(() => null) : null;
+    const reaction = t.id === 'earnings' && !dg?.points?.length ? await ctx.api.earningsReaction(key).catch(() => null) : null;
+    const text = dg?.points?.length ? dg.text : t.text({ name: item.name, position: p, plan, earnings: p?.earnings, thesis: s.theses[key], reaction, drawdown: p?.risk?.fromHigh });
+    Object.assign(d, { text, kind: t.kind, template: t.id, outcome: '' });
     ctx.rerender();
   };
   const c = card('Journal', null,

@@ -117,4 +117,14 @@ async function profile(symbol) {
   return { website: res.assetProfile?.website || '', family: res.fundProfile?.family || '', longName: res.quoteType?.longName || '' };
 }
 
-module.exports = { chart, daily, search, nextEarnings, earningsInfo, profile, parseChart };
+/** Company figures, per-share results vs. estimate and the analysts' estimates. */
+async function fundamentals(symbol) {
+  const c = await getCrumb();
+  const modules = 'financialData,summaryDetail,defaultKeyStatistics,earningsHistory,earningsTrend,assetProfile,earnings';
+  const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=${modules}&crumb=${encodeURIComponent(c)}`;
+  const r = await request(url, { cookies: true, timeout: 12000 });
+  if (!r.ok) throw new HttpError(`Yahoo-Kennzahlen: HTTP ${r.status}`, r.status);
+  return JSON.parse(r.data)?.quoteSummary?.result?.[0] || null;
+}
+
+module.exports = { chart, daily, search, nextEarnings, earningsInfo, profile, fundamentals, parseChart };
