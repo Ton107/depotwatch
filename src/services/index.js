@@ -4,6 +4,8 @@ const tradingview = require('./tradingview');
 const news = require('./news');
 const claude = require('./claude');
 const logos = require('./logos');
+const updates = require('./updates');
+const { request } = require('./http');
 const { pool, getJson } = require('./http');
 
 /** Forex Factory weekly calendar (fallback when TradingView is unreachable). */
@@ -14,4 +16,4 @@ async function forexfactory() {
   return all;
 }
 
-module.exports = { yahoo, tradingview, news, claude, logos, pool, forexfactory };
+module.exports = { yahoo, tradingview, news, claude, logos, updates, pool, forexfactory, providerHttp: request };

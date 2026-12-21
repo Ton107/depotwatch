@@ -476,3 +476,87 @@ test('fundamentals: history order, margins per quarter, industry comparison and 
   assert.ok(!lag.points.some((p) => /Bruttomarge/.test(p)));
   assert.match(FUND.digestText(d, { thesis: { kpis: ['Bruttomarge'], kill: ['Marge < 60 %'] } }), /Bruttomarge: …[\s\S]*Marge < 60 %: unberührt/);
 });
+
+// ---------------------------------------------------------------- own data providers
+const PROV = require('../src/services/providers');
+const fakeSvc = require('../src/demo/fake-services');
+
+test('providers: adapters read their formats, errors are classified, symbols mapped', async () => {
+  const call = (url, o) => fakeSvc.providerHttp(new URL(url).toString() + (o.keyParam ? `&${o.keyParam}=k12345678` : ''), { headers: o.keyHeader ? { [o.keyHeader]: 'k12345678' } : {} })
+    .then((r) => { const j = JSON.parse(r.data); const e = PROV.classify('x', r.status, j); if (e) throw e; return j; });
+  for (const id of PROV.ORDER) {
+    const P = PROV.PROVIDERS[id];
+    const r = await P.fundamentals(P.symbol('AAPL', { usOnly: true }), call);
+    assert.ok(Number.isFinite(r.m.netMargin) && r.m.netMargin > 20 && r.m.netMargin < 30, `${id}: margins in percent`);
+    assert.ok(r.epsHistory.length >= 4, `${id}: per-share history`);
+  }
+  assert.equal(PROV.PROVIDERS.eodhd.symbol('SAP.DE'), 'SAP.XETRA');
+  assert.equal(PROV.PROVIDERS.eodhd.symbol('AAPL'), 'AAPL.US');
+  assert.equal(PROV.PROVIDERS.alphavantage.symbol('SAP.DE'), 'SAP.DEX');
+  assert.equal(PROV.PROVIDERS.alphavantage.symbol('7203.T'), null);
+  assert.equal(PROV.PROVIDERS.finnhub.symbol('SAP.DE', { usOnly: true }), null);
+  assert.equal(PROV.PROVIDERS.finnhub.symbol('BRK-B', { usOnly: true }), 'BRK.B');
+  assert.equal(PROV.classify('fmp', 200, { 'Error Message': 'Limit Reach . Please upgrade your plan' }).kind, 'limit');
+  assert.equal(PROV.classify('alphavantage', 200, { Information: 'We have detected your API key as ... standard API rate limit is 25 requests per day.' }).until, 'day');
+  assert.equal(PROV.classify('finnhub', 429, '').kind, 'limit');
+  assert.equal(PROV.classify('finnhub', 401, { error: 'Invalid API key' }).kind, 'auth');
+  assert.equal(PROV.classify('fmp', 402, { 'Error Message': 'Premium Query Parameter: This value set for symbol is not available under your current subscription' }).kind, 'unsupported');
+  assert.equal(PROV.classify('fmp', 200, [{ symbol: 'AAPL' }]), null);
+});
+
+// ---------------------------------------------------------------- kill criteria
+const KILL = require('../src/core/killcheck');
+
+test('kill criteria: measurable ones are recognized and checked against the figures', () => {
+  assert.deepEqual(KILL.parse('Bruttomarge fällt unter 60 %'), { figure: 'grossMargin', label: 'Bruttomarge', unit: '%', op: 'below', threshold: 60, quarters: 1, quarterly: 'grossMargin', currency: '' });
+  assert.equal(KILL.parse('Umsatzwachstum zwei Quartale in Folge unter 20 %').quarters, 2);
+  assert.equal(KILL.parse('Bruttomarge dauerhaft unter 60 %').quarters, 2);
+  assert.equal(KILL.parse('KGV über 50').op, 'above');
+  assert.equal(KILL.parse('Umsatz schrumpft').threshold, 0);
+  assert.equal(KILL.parse('Großkunden wechseln zu eigenen Chips'), null);
+  assert.equal(KILL.parse('Dividende wird gekürzt'), null);
+  const data = { m: { grossMargin: 72, pe: 48 }, quarters: [{ grossMargin: 58, revenueYoY: 18 }, { grossMargin: 61, revenueYoY: 19 }, { grossMargin: 70, revenueYoY: 25 }] };
+  const ev = (t) => KILL.evaluate(KILL.parse(t), { data, price: { base: 118, local: 140 } }).status;
+  assert.equal(ev('Bruttomarge fällt unter 60 %'), 'verletzt', 'the latest quarter counts');
+  assert.equal(ev('Bruttomarge zwei Quartale in Folge unter 60 %'), 'wackelt', 'only one of two quarters');
+  assert.equal(ev('Umsatzwachstum zwei Quartale in Folge unter 20 %'), 'verletzt');
+  assert.equal(ev('KGV über 50'), 'wackelt', 'close to the threshold');
+  assert.equal(ev('KGV über 60'), 'ok');
+  assert.equal(ev('Kurs fällt unter 120 €'), 'verletzt');
+  assert.equal(ev('Kurs fällt unter 120 $'), 'ok', 'dollar criterion against the price in dollars');
+  assert.equal(KILL.evaluate(KILL.parse('Eigenkapitalrendite unter 10 %'), { data }).status, 'unbekannt');
+});
+
+// ---------------------------------------------------------------- update notice
+const UPD = require('../src/core/updates');
+
+test('updates: version comparison and the right download', () => {
+  assert.equal(UPD.newer('1.10.0', '1.9.3'), true);
+  assert.equal(UPD.newer('v1.4.0', '1.4.0'), false);
+  assert.equal(UPD.newer('1.4.0', '1.5.0'), false);
+  const assets = ['Depotwatch-1.5.0-mac-arm64.dmg', 'Depotwatch-1.5.0-mac-x64.dmg', 'Depotwatch-Setup-1.5.0.exe', 'Depotwatch-1.5.0-x86_64.AppImage']
+    .map((name) => ({ name, url: 'https://github.com/Ton107/depotwatch/releases/download/v1.5.0/' + name }));
+  assert.equal(UPD.pickAsset(assets, 'darwin', 'arm64').name, 'Depotwatch-1.5.0-mac-arm64.dmg');
+  assert.equal(UPD.pickAsset(assets, 'darwin', 'x64').name, 'Depotwatch-1.5.0-mac-x64.dmg');
+  assert.equal(UPD.pickAsset(assets, 'win32', 'x64').name, 'Depotwatch-Setup-1.5.0.exe');
+  assert.equal(UPD.pickAsset([{ name: 'x.dmg', url: 'https://evil.example/x.dmg' }], 'darwin', 'arm64'), null, 'only GitHub downloads');
+});
+
+// ---------------------------------------------------------------- contributions
+const CONTRIB = require('../src/core/contrib');
+
+test('contributions: gains per position add up to the period result; new money is not a gain', () => {
+  const tx = (date, type, key, shares, price) => ({ date: date + 'T10:00:00Z', type, key, shares, price, amount: shares * price, fee: 0 });
+  const transactions = [tx('2026-01-02', 'BUY', 'A', 10, 100), tx('2026-01-02', 'BUY', 'B', 10, 100), tx('2026-06-01', 'BUY', 'A', 10, 120), tx('2026-09-01', 'SELL', 'B', 10, 80)];
+  const prices = {
+    A: [['2026-01-02', 100], ['2026-06-01', 120], ['2026-06-30', 110], ['2026-12-20', 130]],
+    B: [['2026-01-02', 100], ['2026-09-01', 80], ['2026-12-20', 90]],
+  };
+  const c = CONTRIB.contributions({ transactions, prices, from: '2026-07-01', to: '2026-12-20' });
+  const A = c.rows.find((r) => r.key === 'A'), B = c.rows.find((r) => r.key === 'B');
+  assert.equal(A.gain, 20 * (130 - 110));
+  assert.equal(B.gain, 10 * 80 - 10 * 100, 'sold at 80 after starting the period at 100');
+  assert.ok(Math.abs(c.rows.reduce((a, r) => a + r.pp, 0) - c.totalPct) < 1e-9);
+  const all = CONTRIB.contributions({ transactions, prices, from: '2026-01-02', to: '2026-12-20' });
+  assert.equal(all.rows.find((r) => r.key === 'A').gain, 20 * 130 - 2200, 'the second buy is not a gain');
+});

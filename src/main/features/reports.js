@@ -80,6 +80,26 @@ module.exports = {
    * Return per calendar month from the portfolio history: time-weighted percent and the gain in
    * money without new deposits. The last month runs until today.
    */
+  /** Each position's share of the period's gain (see core/contrib.js). */
+  async contributions(range = 'YTD') {
+    const h = await this.portfolioHistory();
+    const first = (this.ledger.firstDate || '').slice(0, 10);
+    let from = this.rangeStart(['1M', 'YTD', '1Y', 'MAX'].includes(range) ? range : 'YTD');
+    if (!first) return { range, rows: [], total: 0, totalPct: 0, unpriced: [] };
+    if (from < first) from = first;
+    const to = cal.localDay();
+    const c = require('../../core/contrib').contributions({ transactions: h.txs, prices: h.prices, from, to });
+    const openKeys = new Set(this.ledger.open.map((p) => p.key));
+    return {
+      range, from, to, total: c.total, totalPct: c.totalPct,
+      rows: c.rows.map((r) => {
+        const ins = this.instruments[r.key] || {};
+        return { key: r.key, name: this.nameOf(r.key), logo: ins.domain ? this.logos[ins.domain] || '' : '', gain: r.gain, pp: r.pp, open: openKeys.has(r.key) };
+      }),
+      unpriced: c.unpriced.map((k) => this.nameOf(k)),
+    };
+  },
+
   async monthlyReturns(months = 24) {
     const h = await this.portfolioHistory();
     const pts = (h?.points || []).filter((p) => p.value > 0 || p.flow);

@@ -407,6 +407,8 @@ class Engine extends EventEmitter {
       base,
       settings: this.settings,
       hasApiKey: Boolean(this.secrets.getApiKey()),
+      dataSources: this.dataSourcesInfo(),
+      update: this.updateInfo(),
       status: this.status,
       empty: this.txs.length === 0,
       accounts: [...new Set(this.txs.map((t) => t.account))],
@@ -893,10 +895,13 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
       lastOutcome: t.lastOutcome || old.lastOutcome || null,
       conviction: Math.max(1, Math.min(5, Number(t.conviction) || 3)),
       baseline: cleanBaseline(t.baseline === undefined ? old.baseline : t.baseline),
+      ...(old.autoKill ? { autoKill: old.autoKill } : {}),
       updatedAt: new Date().toISOString(),
     };
     this.save('theses');
     this.changed();
+    // measurable criteria are checked right away (figures come from the cache when they are fresh)
+    if (this.autoCheckKills) setTimeout(() => this.autoCheckKills({ keys: [key], force: true }).catch(() => {}), 50);
   }
 
   addJournal(e) {
@@ -1048,6 +1053,8 @@ Object.assign(Engine.prototype,
   require('./features/reports'),
   require('./features/events'),
   require('./features/logos'),
-  require('./features/fundamentals'));
+  require('./features/fundamentals'),
+  require('./features/datasources'),
+  require('./features/updates'));
 
 module.exports = { Engine, isIsin };

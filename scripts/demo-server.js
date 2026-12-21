@@ -20,7 +20,9 @@ const PORT = Number(process.env.PORT) || 5173;
 const ROOT = path.join(__dirname, '..', 'src', 'renderer');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'depotwatch-demo-'));
 const clients = new Set();
-const engine = new Engine({ store: new Store(dir), services: fake, notify: (t, b) => console.log(`[Mitteilung] ${t}: ${b}`) });
+// keys for the optional data providers live in memory in the demo
+const demoSecrets = { keys: {}, getApiKey: () => null, available: () => false, getKey(id) { return this.keys[id] || null; }, async setKey(id, k) { if (!/^[A-Za-z0-9._-]{8,128}$/.test(String(k || '').trim())) throw new Error('Das sieht nicht wie ein API-Key aus.'); this.keys[id] = String(k).trim(); return { persisted: false }; }, clearKey(id) { delete this.keys[id]; } };
+const engine = new Engine({ store: new Store(dir), services: fake, secrets: demoSecrets, notify: (t, b) => console.log(`[Mitteilung] ${t}: ${b}`) });
 
 engine.on('change', () => {
   const data = `event: state\ndata: ${JSON.stringify(engine.snapshot())}\n\n`;
@@ -58,6 +60,14 @@ const API = {
   setSettings: (p) => engine.setSettings(p || {}),
   setApiKey: unsupported,
   clearApiKey: () => true,
+  setProviderKey: (id, k) => engine.setProviderKey(String(id || ''), k),
+  clearProviderKey: (id) => engine.clearProviderKey(String(id || '')),
+  setProviderConfig: (id, p) => engine.setProviderConfig(String(id || ''), p || {}),
+  moveProvider: (id, d) => engine.moveProvider(String(id || ''), Number(d) || 0),
+  testProvider: (id) => engine.testProvider(String(id || '')),
+  providerUsage: () => engine.providerUsage(),
+  checkUpdate: () => engine.checkUpdate({ force: true }),
+  skipUpdate: (v) => engine.skipUpdate(v),
   testApiKey: unsupported,
   exportPositions: unsupported,
   exportTransactions: unsupported,
@@ -73,7 +83,7 @@ const API = {
   earningsReaction: (k) => engine.earningsReaction(k),
   fundamentals: (k, o) => engine.fundamentals(String(k || ''), o || {}),
   earningsDigest: (k) => engine.earningsDigest(String(k || '')),
-  earningsSummary: async (k) => { const orig = engine.secrets; engine.secrets = { getApiKey: () => 'demo' }; try { return await engine.earningsSummary(String(k || '')); } finally { engine.secrets = orig; } },
+  earningsSummary: async (k) => { const orig = engine.secrets; engine.secrets = Object.assign(Object.create(orig), { getApiKey: () => 'demo' }); try { return await engine.earningsSummary(String(k || '')); } finally { engine.secrets = orig; } },
   setRiskClass: (k, c) => engine.setRiskClass(k, c),
   computeRisk: () => engine.computeRisk({ force: true }),
   profileFor: (a) => engine.profileFor(a || {}),
@@ -82,6 +92,7 @@ const API = {
   riskReport: () => engine.riskReport(),
   behaviorReport: () => engine.behaviorReport(),
   monthlyReturns: () => engine.monthlyReturns(),
+  contributions: (r) => engine.contributions(String(r || 'YTD')),
   chartEvents: (o) => engine.chartEvents(o || {}),
   chartOverlay: (o) => engine.chartOverlay(o || {}),
   eventHeadlines: (o) => engine.eventHeadlines(o || {}),
@@ -95,7 +106,7 @@ const API = {
   exportReport: unsupported,
   reportReady: () => true,
   // the demo has no key: answer with the canned example of the fake services
-  devilsAdvocate: async (k) => { const orig = engine.secrets; engine.secrets = { getApiKey: () => 'demo' }; try { return await engine.devilsAdvocate(k); } finally { engine.secrets = orig; } },
+  devilsAdvocate: async (k) => { const orig = engine.secrets; engine.secrets = Object.assign(Object.create(orig), { getApiKey: () => 'demo' }); try { return await engine.devilsAdvocate(k); } finally { engine.secrets = orig; } },
   testConnections: () => engine.testConnections(),
 };
 
@@ -155,5 +166,6 @@ const server = http.createServer(async (req, res) => {
     await engine.computeRisk({ force: true });
     await engine.chart({ key: 'portfolio', range: '1Y' });
   }
+  await engine.checkUpdate().catch(() => {});
   server.listen(PORT, () => console.log(`Depotwatch-Demo: http://localhost:${PORT}  (erfundene Kurse, Daten in ${dir})`));
 })();

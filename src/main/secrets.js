@@ -12,6 +12,8 @@ const path = require('node:path');
 
 const KEY_RE = /^sk-ant-[A-Za-z0-9_-]{20,}$/;
 
+const PROVIDER_KEY_RE = /^[A-Za-z0-9._-]{8,128}$/;
+
 class Secrets {
   constructor(dir, safeStorage) {
     this.file = path.join(dir, 'secrets.json');
@@ -19,25 +21,35 @@ class Secrets {
     this.memory = null;
     this.cached = null;
     this.keychain = null; // null = not checked yet
+    this.enc = {};        // what is stored: { anthropic: b64, providers: { id: b64 } }
+    this.keys = {};       // decrypted provider keys
+    this.memKeys = {};    // provider keys kept for this session only (no keychain)
   }
 
-  /** Loads a previously saved key. Call once after the app is ready. */
+  /** Loads previously saved keys. Call once after the app is ready. */
   async init() {
-    let stored;
-    try { stored = JSON.parse(fs.readFileSync(this.file, 'utf8')).anthropic; } catch { return; }
-    if (!stored || !(await this.checkKeychain())) return;
-    try {
-      const buf = Buffer.from(stored, 'base64');
-      if (typeof this.safe.decryptStringAsync === 'function') {
-        const r = await this.safe.decryptStringAsync(buf);
-        this.cached = r.result;
-        if (r.shouldReEncrypt) await this.write(r.result);
-      } else {
-        this.cached = this.safe.decryptString(buf);
-      }
-    } catch {
-      this.cached = null;
+    try { this.enc = JSON.parse(fs.readFileSync(this.file, 'utf8')) || {}; } catch { return; }
+    if (!(this.enc.anthropic || Object.keys(this.enc.providers || {}).length) || !(await this.checkKeychain())) return;
+    if (this.enc.anthropic) this.cached = await this.decrypt(this.enc.anthropic);
+    for (const [id, b64] of Object.entries(this.enc.providers || {})) {
+      const k = await this.decrypt(b64);
+      if (k) this.keys[id] = k;
     }
+  }
+
+  async decrypt(b64) {
+    try {
+      const buf = Buffer.from(b64, 'base64');
+      if (typeof this.safe.decryptStringAsync === 'function') return (await this.safe.decryptStringAsync(buf)).result;
+      return this.safe.decryptString(buf);
+    } catch {
+      return null;
+    }
+  }
+
+  async encrypt(k) {
+    const enc = typeof this.safe.encryptStringAsync === 'function' ? await this.safe.encryptStringAsync(k) : this.safe.encryptString(k);
+    return Buffer.from(enc).toString('base64');
   }
 
   async checkKeychain() {
@@ -60,6 +72,7 @@ class Secrets {
     return this.keychain;
   }
 
+  // ---- Anthropic
   getApiKey() {
     return this.memory || this.cached || null;
   }
@@ -71,24 +84,53 @@ class Secrets {
       this.memory = k;
       return { persisted: false };
     }
-    await this.write(k);
+    this.enc.anthropic = await this.encrypt(k);
+    this.persist();
     this.cached = k;
     this.memory = null;
     return { persisted: true };
   }
 
-  async write(k) {
-    const enc = typeof this.safe.encryptStringAsync === 'function' ? await this.safe.encryptStringAsync(k) : this.safe.encryptString(k);
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify({ anthropic: Buffer.from(enc).toString('base64') }), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
-  }
-
   clear() {
     this.memory = null;
     this.cached = null;
-    try { fs.unlinkSync(this.file); } catch { /* ignore */ }
+    delete this.enc.anthropic;
+    this.persist();
+  }
+
+  // ---- data providers (Finnhub, FMP, ...)
+  getKey(id) {
+    return this.memKeys[id] || this.keys[id] || null;
+  }
+
+  async setKey(id, key) {
+    const k = String(key || '').trim();
+    if (!PROVIDER_KEY_RE.test(k)) throw new Error('Das sieht nicht wie ein API-Key aus (nur Buchstaben, Ziffern, Punkt, Binde- und Unterstrich, mindestens 8 Zeichen).');
+    if (!(await this.checkKeychain())) {
+      this.memKeys[id] = k;
+      return { persisted: false };
+    }
+    this.enc.providers = { ...(this.enc.providers || {}), [id]: await this.encrypt(k) };
+    this.persist();
+    this.keys[id] = k;
+    delete this.memKeys[id];
+    return { persisted: true };
+  }
+
+  clearKey(id) {
+    delete this.keys[id];
+    delete this.memKeys[id];
+    if (this.enc.providers) delete this.enc.providers[id];
+    this.persist();
+  }
+
+  persist() {
+    const hasAny = this.enc.anthropic || Object.keys(this.enc.providers || {}).length;
+    if (!hasAny) { try { fs.unlinkSync(this.file); } catch { /* ignore */ } return; }
+    fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    const tmp = this.file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(this.enc), { mode: 0o600 });
+    fs.renameSync(tmp, this.file);
   }
 }
 

@@ -99,6 +99,7 @@ module.exports = {
     this.status.earnings = { running: false, msg: '' };
     this.notifyEarningsReviews(targets);
     this.changed();
+    this.autoCheckKills?.().catch(() => {}); // new results: check measurable kill criteria
   },
 
   setEarningsDate(symbol, day) {

@@ -55,6 +55,32 @@ function monthlyCard(box, d) {
       `${pos} von ${ms.length} Monaten im Plus. Bester Monat ${name(best)} (${pct(best.pct)}), schwächster ${name(worst)} (${pct(worst.pct)}). Zeitgewichtet, neu investiertes Geld zählt nicht als Gewinn.`));
 }
 
+let contribRange = 'YTD';
+
+/** Diverging bars: each position's gain in the period, biggest contributors first. */
+function contribCard(box, d, B, ctx) {
+  if (!d.rows.length) { box.append(h('p', { class: 'mute' }, 'Für diesen Zeitraum gibt es noch keine Kurse.')); return; }
+  const pos = d.rows.filter((r) => r.gain > 0).slice(0, 5);
+  const neg = d.rows.filter((r) => r.gain < 0).slice(-5);
+  const shown = new Set([...pos, ...neg].map((r) => r.key));
+  const rest = d.rows.filter((r) => !shown.has(r.key));
+  const list = [...pos];
+  if (rest.length) list.push({ key: '', name: `Übrige (${rest.length})`, gain: rest.reduce((a, r) => a + r.gain, 0), pp: rest.reduce((a, r) => a + r.pp, 0), rest: true });
+  list.push(...neg);
+  const max = Math.max(...list.map((r) => Math.abs(r.gain)), 1);
+  box.append(
+    h('p', { class: 'contrib-total' }, h('span', { class: 'mute small' }, 'Depot im Zeitraum '), h('b', { class: cls(d.total) }, `${pct(d.totalPct, { decimals: 1 })} · ${money(d.total, B, { sign: true })}`), h('span', { class: 'mute small' }, ' · Kursgewinne, ohne Dividenden')),
+    h('div', { class: 'contrib' }, list.map((r) => {
+      const w = (Math.abs(r.gain) / max) * 50;
+      return h('div', { class: 'contrib-row' + (r.key ? ' click' : ''), title: `${r.name}: ${money(r.gain, B, { sign: true })}, ${pct(r.pp, { decimals: 2 })}-Punkte der Depotrendite`, onclick: r.key ? () => ctx.go('position', r.key) : null },
+        h('div', { class: 'namecell' }, r.rest ? h('span', { class: 'logo', 'aria-hidden': 'true' }, '…') : logo(r), h('span', { class: 'contrib-name' }, r.name, r.open === false ? h('span', { class: 'mute small' }, ' · verkauft') : null)),
+        h('div', { class: 'contrib-track' }, h('i', { class: 'contrib-bar ' + (r.gain >= 0 ? 'up' : 'down') + (r.rest ? ' rest' : ''), style: r.gain >= 0 ? { left: '50%', width: w + '%' } : { right: '50%', width: w + '%' } })),
+        h('div', { class: 'contrib-val' }, h('b', null, `${r.pp >= 0 ? '+' : '−'}${Math.abs(r.pp).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} Pp`), h('span', { class: 'mute' }, money(r.gain, B, { sign: true }))));
+    })),
+    h('p', { class: 'mute small', style: { marginTop: '8px' } }, 'Pp = Prozentpunkte: So viel hat die Position zur Rendite des ganzen Depots beigetragen. Zusammen ergeben sie die Depotrendite. Neu investiertes Geld zählt nicht als Gewinn.',
+      d.unpriced?.length ? ` Ohne Kurse und deshalb nicht enthalten: ${d.unpriced.join(', ')}.` : ''));
+}
+
 export function render(root, s, ctx) {
   const B = s.base;
   root.append(h('div', { class: 'page-head' }, h('h1', null, 'Analyse')));
@@ -80,6 +106,14 @@ export function render(root, s, ctx) {
   const monthBox = h('div');
   root.append(h('section', { class: 'card' }, h('header', null, h('h2', null, 'Rendite pro Monat'), h('div', { class: 'grow' }), h('span', { class: 'mute small' }, 'letzte 24 Monate')), monthBox));
   lazy(monthBox, 'months:' + s.transactionsCount, () => ctx.api.monthlyReturns(), (d) => monthlyCard(monthBox, d));
+
+  // where the return came from
+  const contribBox = h('div');
+  root.append(h('section', { class: 'card' },
+    h('header', null, h('h2', null, 'Woher die Rendite kommt'), h('div', { class: 'grow' }),
+      seg([['1M', '1 Monat'], ['YTD', 'Seit 1.1.'], ['1Y', '1 Jahr'], ['MAX', 'Gesamt']], contribRange, (r) => { contribRange = r; ctx.rerender(); }, 'Zeitraum')),
+    contribBox));
+  lazy(contribBox, `contrib:${contribRange}:${s.transactionsCount}`, () => ctx.api.contributions(contribRange), (d) => contribCard(contribBox, d, s.base, ctx));
 
   // benchmark comparison per position
   const withBench = s.positions.filter((p) => p.bench);

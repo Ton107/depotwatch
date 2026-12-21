@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.0 – 2026-12-21
+
+### Neu
+
+- **Eigene Datenquellen mit API-Key (optional):** Finnhub, Financial Modeling Prep, EODHD und Alpha Vantage. Unter *Einstellungen → Datenquellen* trägst du einen Key ein, testest die Verbindung und legst die Reihenfolge fest. Kennzahlen, Quartale und Gewinn je Aktie gegen die Erwartung kommen zuerst von deinen Anbietern; was sie nicht liefern, oder wenn ein Limit erreicht ist, kommt wie bisher von TradingView und Yahoo. Neben jedem Anbieter steht, wie viele Abrufe heute (und pro Minute) schon verbraucht sind und wann das Tageslimit neu beginnt. Bei EODHD zeigt Depotwatch zusätzlich die Zahl des Anbieters selbst. Keys liegen verschlüsselt im Schlüsselbund und gehen nur an den jeweiligen Anbieter. In der Kennzahlen-Karte zeigt ein Tooltip, woher jede Zahl stammt.
+- **Kill-Kriterien werden automatisch geprüft:** Kriterien mit Kennzahl, Richtung und Schwelle („Bruttomarge fällt unter 60 %“, „Umsatzwachstum zwei Quartale in Folge unter 20 %“, „KGV über 50“, „Kurs fällt unter 120 €“) prüft Depotwatch nach neuen Quartalszahlen, beim Speichern der These und regelmäßig. Neben jedem Kriterium steht das Ergebnis mit der Zahl. Wackelt ein Kriterium oder ist es eingetreten, kommt eine Mitteilung, und die Überprüfung der These startet mit diesem Stand.
+- **Update-Hinweis:** Depotwatch fragt höchstens alle sechs Stunden bei GitHub nach einer neuen Version. Ist eine da, erscheint unten links ein Hinweis mit den Neuerungen und dem passenden Download. Installiert wird nichts von selbst; abschaltbar unter *Einstellungen → Über Depotwatch*.
+- **Woher die Rendite kommt:** In der Analyse zeigt eine Karte für 1 Monat, seit Jahresbeginn, 1 Jahr oder gesamt, welche Positionen wie viel zur Depotrendite beigetragen haben, in Prozentpunkten und Euro. Neu investiertes Geld zählt nicht als Gewinn.
+
 ## 1.4.0 – 2026-12-21
 
 ### Neu

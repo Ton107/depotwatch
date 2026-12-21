@@ -43,7 +43,8 @@ export function render(root, s, ctx) {
       h('button', { class: 'btn', type: 'button', onclick: () => decisionModal(ctx, { key, name: item.name, side: 'sell' }) }, 'Verkauf prüfen')) : null));
 
   // tabs keep the page short: the chart and figures first, thesis and journal, then the bookings
-  const due = Boolean(p?.reviewDue || p?.earnings?.reviewDue);
+  const killHit = Object.values(s.theses[key]?.autoKill?.results || {}).some((r) => r.status === 'verletzt');
+  const due = Boolean(p?.reviewDue || p?.earnings?.reviewDue || killHit);
   const tab = tabs.get(key) || 'overview';
   const setTab = (t) => { tabs.set(key, t); ctx.rerender(); };
   const tabBar = h('div', { class: 'tabs', role: 'tablist' },
@@ -374,10 +375,16 @@ function thesisCard(s, ctx, key, item) {
     if (!saved.conviction) d.conviction = t.conviction;
     ctx.rerender();
   };
+  const auto = saved.autoKill?.results || {};
+  const AUTO = { ok: ['unberührt', 'good'], wackelt: ['wackelt', 'warn'], verletzt: ['eingetreten', 'bad'], unbekannt: ['keine Zahl', ''] };
   const killList = h('ul', { class: 'kill' }, d.kill.map((k, i) => h('li', null,
-    status[k] && status[k] !== 'ok' ? h('span', { class: 'tag ' + (status[k] === 'verletzt' ? 'bad' : 'warn') }, status[k] === 'verletzt' ? 'eingetreten' : 'wackelt') : null,
-    h('input', { type: 'text', value: k, placeholder: i === 0 ? 'z. B. Bruttomarge fällt unter 60 %' : 'Weiteres Kriterium', 'aria-label': `Kill-Kriterium ${i + 1}`, oninput: (e) => { d.kill[i] = e.target.value; } }),
-    k ? h('button', { class: 'link small', type: 'button', onclick: () => { d.kill.splice(i, 1); ctx.rerender(); } }, 'Entfernen') : null)));
+    h('div', { class: 'kill-row' },
+      status[k] && status[k] !== 'ok' ? h('span', { class: 'tag ' + (status[k] === 'verletzt' ? 'bad' : 'warn') }, status[k] === 'verletzt' ? 'eingetreten' : 'wackelt') : null,
+      h('input', { type: 'text', value: k, placeholder: i === 0 ? 'z. B. Bruttomarge fällt unter 60 %' : 'Weiteres Kriterium', 'aria-label': `Kill-Kriterium ${i + 1}`, oninput: (e) => { d.kill[i] = e.target.value; } }),
+      k ? h('button', { class: 'link small', type: 'button', onclick: () => { d.kill.splice(i, 1); ctx.rerender(); } }, 'Entfernen') : null),
+    auto[k] ? h('div', { class: 'kill-auto small' },
+      h('span', { class: 'tag ' + (AUTO[auto[k].status]?.[1] || ''), title: 'Automatisch gegen die Zahlen geprüft' }, '⚙ ' + (AUTO[auto[k].status]?.[0] || auto[k].status)),
+      h('span', { class: 'mute' }, auto[k].text)) : null)));
   const killSuggestions = (tpl?.kill || []).filter((x) => !d.kill.includes(x));
   const kpiSuggestions = (tpl?.kpis || []).filter((x) => !d.kpis.includes(x));
   const due = saved.reviewDate && saved.reviewDate <= s.today;
@@ -394,6 +401,7 @@ function thesisCard(s, ctx, key, item) {
       h('label', { class: 'field' }, 'Warum halte ich die Position?',
         h('textarea', { value: d.thesis, rows: 8, placeholder: 'Geschäftsmodell, Burggraben, Wachstumstreiber, was der Markt unterschätzt …', oninput: (e) => { d.thesis = e.target.value; } })),
       h('div', { class: 'field' }, h('span', { class: 'small mute' }, 'Kill-Kriterien: Was müsste passieren, damit die These nicht mehr gilt?'), killList,
+        h('span', { class: 'small mute' }, `Mit Kennzahl, Richtung und Schwelle formuliert (z. B. „Bruttomarge fällt unter 60 %“ oder „Umsatzwachstum zwei Quartale in Folge unter 20 %“) prüft Depotwatch ein Kriterium nach jeden Quartalszahlen selbst${saved.autoKill?.at ? `, zuletzt am ${date(new Date(saved.autoKill.at).toISOString())}` : ''}.`),
         killSuggestions.length ? h('div', { class: 'chips suggest' }, h('span', { class: 'small mute' }, 'Vorschläge:'), killSuggestions.map((x) => h('button', { class: 'chip', type: 'button', onclick: () => { d.kill.splice(Math.max(0, d.kill.length - 1), 0, x); ctx.rerender(); } }, '+ ' + x))) : null),
       h('div', { class: 'field' }, h('span', { class: 'small mute' }, 'Kennzahlen, auf die ich achte (für das Review nach Quartalszahlen)'),
         h('div', { class: 'chips' }, d.kpis.map((k, i) => h('span', { class: 'chip on' }, k, ' ', h('button', { class: 'link small', type: 'button', 'aria-label': `${k} entfernen`, onclick: () => { d.kpis.splice(i, 1); ctx.rerender(); } }, '×'))),
@@ -418,12 +426,14 @@ function thesisCard(s, ctx, key, item) {
 
 async function reviewModal(ctx, key, saved) {
   const st = { status: { ...(saved.killStatus || {}) }, outcome: '', conviction: saved.conviction || 3, note: '' };
-  for (const k of saved.kill || []) st.status[k] ||= 'ok';
+  // automatic results are the starting point; you decide in the review
+  const auto = saved.autoKill?.results || {};
+  for (const k of saved.kill || []) st.status[k] ||= ['ok', 'wackelt', 'verletzt'].includes(auto[k]?.status) ? auto[k].status : 'ok';
   await modal((close) => {
     const box = h('div', { class: 'form' });
     const draw = () => fill(box,
       saved.kill?.length ? h('div', { class: 'field' }, h('span', { class: 'small mute' }, 'Kill-Kriterien'),
-        h('div', { class: 'review-list' }, saved.kill.map((k) => h('div', { class: 'review-row' }, h('span', null, k),
+        h('div', { class: 'review-list' }, saved.kill.map((k) => h('div', { class: 'review-row' }, h('span', null, k, auto[k] && auto[k].status !== 'unbekannt' ? h('span', { class: 'small mute', style: { display: 'block' } }, '⚙ ' + auto[k].text) : null),
           seg(KILL_STATES, st.status[k], (v) => { st.status[k] = v; if (v === 'verletzt' && !st.outcome) st.outcome = 'gebrochen'; draw(); }, k))))) : h('p', { class: 'mute small' }, 'Diese These hat noch keine Kill-Kriterien.'),
       h('div', { class: 'field' }, h('span', { class: 'small mute' }, 'Fazit'), seg(REVIEW_OUTCOMES, st.outcome, (v) => { st.outcome = v; draw(); }, 'Fazit')),
       h('div', { class: 'field' }, h('span', { class: 'small mute' }, 'Überzeugung jetzt'),

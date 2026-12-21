@@ -213,6 +213,7 @@ function schedule() {
 async function dailyJobs() {
   const today = new Date();
   const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  engine.checkUpdate().catch(() => {}); // at most every six hours
   try {
     if (!engine.ledger.open.length) return;
     if (engine.calendar.fetched !== day) await engine.runCalendar();
@@ -221,6 +222,7 @@ async function dailyJobs() {
     if (engine.settings.radar.auto && engine.radar.date !== day) await engine.runRadar();
     await engine.portfolioHistory().catch(() => {});
     await engine.computeRisk().catch(() => {});
+    await engine.autoCheckKills().catch(() => {});
     engine.maybeWeeklyNotify();
   } catch { /* status is shown in the UI */ }
 }
@@ -296,6 +298,14 @@ const API = {
   setSettings: (p) => engine.setSettings(p || {}),
   setApiKey: async (k) => { const r = await secrets.setApiKey(k); engine.changed(); return r; },
   clearApiKey: () => { secrets.clear(); engine.changed(); return true; },
+  setProviderKey: (id, k) => engine.setProviderKey(String(id || ''), k),
+  clearProviderKey: (id) => engine.clearProviderKey(String(id || '')),
+  setProviderConfig: (id, p) => engine.setProviderConfig(String(id || ''), p || {}),
+  moveProvider: (id, d) => engine.moveProvider(String(id || ''), Number(d) || 0),
+  testProvider: (id) => engine.testProvider(String(id || '')),
+  providerUsage: () => engine.providerUsage(),
+  checkUpdate: () => engine.checkUpdate({ force: true }),
+  skipUpdate: (v) => engine.skipUpdate(v),
   testApiKey: async () => {
     const text = await claude.complete({ apiKey: secrets.getApiKey(), model: engine.settings.claude.model, prompt: 'Antworte nur mit dem Wort: ok', maxTokens: 10 });
     return /ok/i.test(text);
@@ -334,6 +344,7 @@ const API = {
   riskReport: () => engine.riskReport(),
   behaviorReport: () => engine.behaviorReport(),
   monthlyReturns: () => engine.monthlyReturns(),
+  contributions: (r) => engine.contributions(String(r || 'YTD')),
   chartEvents: (o) => engine.chartEvents(o || {}),
   chartOverlay: (o) => engine.chartOverlay(o || {}),
   eventHeadlines: (o) => engine.eventHeadlines(o || {}),

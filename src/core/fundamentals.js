@@ -163,21 +163,49 @@ function fromYahoo(res) {
   };
 }
 
-/** TradingView first; Yahoo fills the gaps and adds the per-share history and estimates. */
-function combine(tv, yh) {
-  if (!tv && !yh) return null;
-  const a = tv || {}, b = yh || {};
-  const m = { ...(b.m || {}) };
-  for (const [k, v] of Object.entries(a.m || {})) if (v !== undefined) m[k] = v;
-  const next = { ...(b.next || {}) };
-  for (const [k, v] of Object.entries(a.next || {})) if (v !== undefined) next[k] = v;
+/**
+ * Several partial records -> one. Earlier sources win field by field (the user's API providers
+ * come first, then TradingView, then Yahoo); `from` says where each figure came from.
+ */
+function mergeSources(parts) {
+  const list = (parts || []).filter(Boolean);
+  if (!list.length) return null;
+  const m = {}, from = {}, next = {};
+  for (const p of list) {
+    for (const [k, v] of Object.entries(p.m || {})) if (Number.isFinite(v) && m[k] === undefined) { m[k] = v; from[k] = p.source; }
+    for (const [k, v] of Object.entries(p.next || {})) if (v !== undefined && v !== null && next[k] === undefined) next[k] = v;
+  }
+  const withRevenue = list.find((p) => (p.quarters || []).filter((q) => Number.isFinite(q.revenue)).length >= 4) || list.find((p) => (p.quarters || []).length);
+  const eps = list.find((p) => (p.epsHistory || []).length >= 2) || list.find((p) => (p.epsHistory || []).length);
+  const tv = list.find((p) => p.source === 'TradingView');
+  const firstOf = (k) => list.map((p) => p[k]).find((v) => v);
+  const used = new Set([...Object.values(from), withRevenue?.source, eps?.source, tv && (tv.industry ? tv.source : null)].filter(Boolean));
+  const sector = firstOf('sector') || '';
   return {
-    sources: [tv && 'TradingView', yh && 'Yahoo'].filter(Boolean),
-    currency: a.currency || b.currency,
-    sector: a.sector || b.sector || '', sectorDe: sectorName(a.sector || b.sector), industry: a.industry || b.industry || '',
-    m, analysts: a.analysts || null, recommendation: b.recommendation, analystCount: b.analystCount,
-    quarters: a.quarters || [], epsHistory: b.epsHistory || [], next,
+    sources: list.map((p) => p.source).filter((x) => used.has(x)),
+    from, currency: firstOf('currency'),
+    sector, sectorDe: sectorName(sector), industry: firstOf('industry') || '',
+    tvIndustry: tv?.industry || '', tvSector: tv?.sector || '',
+    m, analysts: firstOf('analysts') || null, recommendation: firstOf('recommendation'), analystCount: firstOf('analystCount'),
+    quarters: withRevenue?.quarters || [], quartersFrom: withRevenue?.source || '',
+    epsHistory: eps?.epsHistory || [], next,
   };
+}
+
+/** Kept for the tests and older callers. */
+function combine(tv, yh) { return mergeSources([tv, yh]); }
+
+/** Enough to skip further (paid) providers: the core figures and the per-share history. */
+function isComplete(d) {
+  if (!d) return false;
+  const core = ['grossMargin', 'operatingMargin', 'netMargin', 'roe', 'pe'].filter((k) => Number.isFinite(d.m?.[k])).length;
+  const growth = Number.isFinite(d.m?.revenueGrowth) || Number.isFinite(d.m?.revenueGrowthQ);
+  return core >= 4 && growth && (d.epsHistory || []).length >= 2;
+}
+
+/** A provider answer with anything usable in it. */
+function hasFigures(p) {
+  return Boolean(p && (Object.values(p.m || {}).some(Number.isFinite) || (p.quarters || []).length || (p.epsHistory || []).length));
 }
 
 function median(xs) {
@@ -323,4 +351,4 @@ function digestText(d, { thesis } = {}) {
   return `Quartalszahlen ${d.name || ''}${d.day ? ` vom ${new Date(d.day).toLocaleDateString('de-DE')}` : ''}\n${d.points.map((p) => '• ' + p).join('\n')}\n\nWas war wirklich wichtig?\n– \n\nKennzahlen meiner These:\n${kpis}\n\nKill-Kriterien:\n${kill}\n\nFazit: These bestätigt / geschwächt / gebrochen`;
 }
 
-module.exports = { TV_FUND, TV_PEER, METRICS, fromTradingView, fromYahoo, combine, peerMedian, compare, relText, thesisBlock, kpiSuggestions, earningsDigest, digestText, sectorName, median, fmtBig };
+module.exports = { TV_FUND, TV_PEER, METRICS, fromTradingView, fromYahoo, combine, mergeSources, isComplete, hasFigures, peerMedian, compare, relText, thesisBlock, kpiSuggestions, earningsDigest, digestText, sectorName, median, fmtBig };

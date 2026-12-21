@@ -18,6 +18,8 @@ Depotwatch nutzt frei erreichbare Schnittstellen. Sie sind **nicht offiziell dok
 | Branchenmedian | TradingView Screener: die 40 größten US-gelisteten Werte derselben Branche (bei weniger als 6 Werten der Sektor) | einmal pro Woche je Branche |
 | Schlagzeilen zu Quartalszahlen | Google News RSS, Suche vom Tag vor bis vier Tage nach der Veröffentlichung | beim Öffnen der Aufbereitung |
 | Vorschläge bei der Suche | eingebaute Liste (offline) und Yahoo Finance Suche | beim Tippen |
+| Kennzahlen mit eigenem API-Key (optional) | Finnhub, Financial Modeling Prep, EODHD, Alpha Vantage in deiner Reihenfolge; danach TradingView und Yahoo | wie die Kennzahlen; gezählt gegen die Limits, die du in den Einstellungen siehst |
+| Neue Version | GitHub (`api.github.com`, letzte Veröffentlichung) | höchstens alle sechs Stunden, abschaltbar |
 | Einordnung (optional) | Anthropic API mit deinem Key | beim Radar, beim Kalender und auf Knopfdruck beim Advocatus Diaboli und bei der Zusammenfassung von Quartalszahlen |
 | Risikoklassen, Stresstest | Tagesschlusskurse des letzten Jahres von Yahoo Finance | einmal am Tag und nach Änderungen |
 

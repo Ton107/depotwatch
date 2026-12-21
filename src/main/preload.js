@@ -12,10 +12,11 @@ const METHODS = [
   'saveThesis', 'addJournal', 'deleteJournal', 'saveAlert', 'deleteAlert',
   'watchAdd', 'watchUpdate', 'watchRemove',
   'setSettings', 'setApiKey', 'clearApiKey', 'testApiKey',
+  'setProviderKey', 'clearProviderKey', 'setProviderConfig', 'moveProvider', 'testProvider', 'providerUsage', 'checkUpdate', 'skipUpdate',
   'exportPositions', 'exportTransactions', 'backup', 'restore', 'resetAll',
   'openExternal', 'showDataFolder', 'appInfo', 'meta',
   'refreshEarnings', 'setEarningsDate', 'earningsReaction', 'fundamentals', 'earningsDigest', 'earningsSummary', 'setRiskClass', 'computeRisk', 'profileFor',
-  'distributeSavings', 'rebalancePlan', 'riskReport', 'behaviorReport', 'monthlyReturns', 'chartEvents', 'chartOverlay', 'eventHeadlines', 'decisionCheck', 'saveDecision',
+  'distributeSavings', 'rebalancePlan', 'riskReport', 'behaviorReport', 'monthlyReturns', 'contributions', 'chartEvents', 'chartOverlay', 'eventHeadlines', 'decisionCheck', 'saveDecision',
   'previewTranches', 'savePlan', 'deletePlan', 'weeklyReview', 'reportData', 'exportReport', 'reportReady',
   'devilsAdvocate', 'testConnections',
 ];

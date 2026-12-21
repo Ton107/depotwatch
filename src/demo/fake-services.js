@@ -346,4 +346,59 @@ const claude = {
   },
 };
 
-module.exports = { yahoo, tradingview, news, logos, claude, pool, forexfactory: async () => [] };
+/**
+ * Invented answers of the optional data providers (Finnhub, FMP, EODHD, Alpha Vantage), in
+ * their own formats, so the demo and the tests run the real adapters.
+ */
+async function providerHttp(url, { headers = {} } = {}) {
+  await sleep(2);
+  const u = new URL(url);
+  const key = u.searchParams.get('apikey') || u.searchParams.get('api_token') || headers['X-Finnhub-Token'];
+  const json = (status, body, extra = {}) => ({ status, ok: status < 400, data: JSON.stringify(body), headers: { get: (n) => extra[n.toLowerCase()] ?? null } });
+  if (!key || /falsch/.test(key)) return json(401, { error: 'Invalid API key' });
+  const sym = (u.searchParams.get('symbol') || decodeURIComponent(u.pathname.split('/').pop() || '')).toUpperCase();
+  const r = seeded(u.host + sym);
+  const q = (k) => { const d = new Date(); d.setUTCMonth(Math.floor(d.getUTCMonth() / 3) * 3 - 3 * k, 0); return d.toISOString().slice(0, 10); };
+  const rev = Array.from({ length: 8 }, (_, k) => Math.round((9e10 - k * 3e9) * (0.95 + r() * 0.1)));
+  if (u.host === 'finnhub.io') {
+    if (u.pathname.endsWith('/stock/metric')) {
+      return json(200, {
+        metric: { grossMarginTTM: 46.2, operatingMarginTTM: 31.5, netProfitMarginTTM: 24.3, roeTTM: 151.9, peTTM: 34.1, psTTM: 8.9, revenueGrowthTTMYoy: 5.9, revenueGrowthQuarterlyYoy: 7.9, epsGrowthTTMYoy: 9.8, epsGrowthQuarterlyYoy: 12.1, 'totalDebt/totalEquityQuarterly': 1.5, currentDividendYieldTTM: 0.42, marketCapitalization: 3.4e6 },
+        series: { quarterly: { grossMargin: [0, 1, 2, 3, 4, 5].map((k) => ({ period: q(k + 1), v: 0.465 - k * 0.002 })), netMargin: [0, 1, 2, 3].map((k) => ({ period: q(k + 1), v: 0.243 - k * 0.003 })), eps: [0, 1, 2, 3, 4].map((k) => ({ period: q(k + 1), v: 1.6 - k * 0.08 })) } },
+      }, { 'x-ratelimit-remaining': '58', 'x-ratelimit-limit': '60' });
+    }
+    if (u.pathname.endsWith('/stock/earnings')) return json(200, [0, 1, 2, 3].map((k) => ({ period: q(k + 1), actual: 1.6 - k * 0.08, estimate: 1.55 - k * 0.08, surprisePercent: 3.2 - k * 0.4, symbol: sym })));
+    if (u.pathname.endsWith('/stock/profile2')) return json(200, { currency: 'USD', finnhubIndustry: 'Technology', weburl: 'https://www.apple.com/' });
+  }
+  if (u.host === 'financialmodelingprep.com') {
+    const p = u.pathname.split('/').pop();
+    if (p === 'ratios-ttm') return json(200, [{ symbol: sym, grossProfitMarginTTM: 0.462, operatingProfitMarginTTM: 0.315, netProfitMarginTTM: 0.243, priceToEarningsRatioTTM: 34.2, priceToSalesRatioTTM: 8.8, debtToEquityRatioTTM: 1.5, dividendYieldTTM: 0.0042 }]);
+    if (p === 'key-metrics-ttm') return json(200, [{ symbol: sym, returnOnEquityTTM: 1.52, marketCap: 3.4e12 }]);
+    if (p === 'income-statement') return json(200, rev.map((v, k) => ({ date: q(k + 1), revenue: v, grossProfit: Math.round(v * 0.46), netIncome: Math.round(v * 0.24), epsDiluted: 1.6 - k * 0.08 })));
+    if (p === 'earnings') return json(200, [{ date: new Date(Date.now() + 40 * 864e5).toISOString().slice(0, 10), epsActual: null, epsEstimated: 1.7, revenueActual: null, revenueEstimated: 9.6e10 }, ...[0, 1, 2, 3].map((k) => ({ date: q(k + 1), epsActual: 1.6 - k * 0.08, epsEstimated: 1.55 - k * 0.08, revenueActual: rev[k], revenueEstimated: rev[k] * 0.99 }))]);
+    if (p === 'profile') return json(200, [{ symbol: sym, sector: 'Technology', industry: 'Consumer Electronics', currency: 'USD', website: 'https://www.apple.com' }]);
+  }
+  if (u.host === 'eodhd.com') {
+    if (u.pathname === '/api/user') return json(200, { name: 'Demo', apiRequests: 40, dailyRateLimit: 100000 });
+    return json(200, {
+      General: { Sector: 'Technology', Industry: 'Consumer Electronics', CurrencyCode: 'USD' },
+      Highlights: { ProfitMargin: 0.243, OperatingMarginTTM: 0.315, ReturnOnEquityTTM: 1.52, QuarterlyRevenueGrowthYOY: 0.079, QuarterlyEarningsGrowthYOY: 0.121, PERatio: 34.1, DividendYield: 0.0042, MarketCapitalization: 3.4e12 },
+      Valuation: { ForwardPE: 30.2, PriceSalesTTM: 8.8 },
+      Earnings: { History: Object.fromEntries([0, 1, 2, 3].map((k) => [q(k + 1), { date: q(k + 1), epsActual: 1.6 - k * 0.08, epsEstimate: 1.55 - k * 0.08, surprisePercent: 3.2 }])), Trend: {} },
+      'Financials::Income_Statement::quarterly': Object.fromEntries(rev.map((v, k) => [q(k + 1), { date: q(k + 1), totalRevenue: String(v), grossProfit: String(Math.round(v * 0.46)), netIncome: String(Math.round(v * 0.24)) }])),
+    });
+  }
+  if (u.host === 'www.alphavantage.co') {
+    const fn = u.searchParams.get('function');
+    if (fn === 'OVERVIEW') return json(200, { Symbol: sym, Sector: 'TECHNOLOGY', Industry: 'ELECTRONIC COMPUTERS', Currency: 'USD', ProfitMargin: '0.243', OperatingMarginTTM: '0.315', ReturnOnEquityTTM: '1.52', RevenueTTM: '391000000000', GrossProfitTTM: '180000000000', TrailingPE: '34.1', ForwardPE: '30.2', PriceToSalesRatioTTM: '8.8', QuarterlyRevenueGrowthYOY: '0.079', QuarterlyEarningsGrowthYOY: '0.121', DividendYield: '0.0042', AnalystTargetPrice: '245' });
+    if (fn === 'EARNINGS') return json(200, { symbol: sym, quarterlyEarnings: [0, 1, 2, 3].map((k) => ({ fiscalDateEnding: q(k + 1), reportedDate: q(k + 1), reportedEPS: String(1.6 - k * 0.08), estimatedEPS: String(1.55 - k * 0.08), surprisePercentage: '3.2' })) });
+  }
+  return json(404, { error: 'not found' });
+}
+
+const updates = {
+  // the demo pretends the running version is the newest one
+  async latestRelease() { await sleep(2); const v = process.env.DEMO_UPDATE || require('../../package.json').version; return { tag: 'v' + v, name: 'Depotwatch ' + v, url: 'https://github.com/Ton107/depotwatch/releases', notes: process.env.DEMO_UPDATE ? '## Neu\n\n- **Eigene Datenquellen** mit API-Key\n- Kill-Kriterien werden automatisch geprüft\n\n## Behoben\n\n- Kleinigkeiten' : '', publishedAt: new Date().toISOString(), assets: process.env.DEMO_UPDATE ? [{ name: `Depotwatch-${v}-mac-arm64.dmg`, url: `https://github.com/Ton107/depotwatch/releases/download/v${v}/Depotwatch-${v}-mac-arm64.dmg` }] : [] }; },
+};
+
+module.exports = { yahoo, tradingview, news, logos, claude, pool, providerHttp, updates, forexfactory: async () => [] };

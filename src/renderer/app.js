@@ -2,6 +2,7 @@ import { h, clear, icon } from './lib/dom.js';
 import { api } from './lib/api.js';
 import { money, pct, cls, ago } from './lib/format.js';
 import { toast, attempt } from './lib/ui.js';
+import { updateButton } from './lib/update.js';
 import { invalidateCharts } from './lib/chartcard.js';
 import { openPalette } from './lib/palette.js';
 import * as overview from './views/overview.js';
@@ -145,6 +146,7 @@ function renderSide() {
     h('div', { class: 'side-foot' },
       h('div', null, s.status.quotes.at ? `Kurse ${ago(s.status.quotes.at)}` : 'Noch keine Kurse', s.status.quotes.msg ? h('div', { class: 'down' }, s.status.quotes.msg) : null),
       h('div', null, h('button', { class: 'btn small', type: 'button', onclick: async () => { await attempt(() => api.refresh(), 'Aktualisiert'); invalidateCharts(); } }, icon('refresh'), 'Aktualisieren')),
+      updateButton(s, ctx),
       api.demo ? h('div', { class: 'tag warn' }, 'Demo mit erfundenen Daten') : null),
   );
 }

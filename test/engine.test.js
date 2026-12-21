@@ -311,3 +311,60 @@ test('engine: suggestions while typing, figures next to the thesis, digest of th
   assert.ok(ranked.filter((e) => e.kind === 'earnings' && !e.watch).every((e) => e.importance === (e.weight >= 5 ? 3 : 2)));
   assert.match(engine.eventIcs(ranked[0].id).ics, /BEGIN:VEVENT/);
 });
+
+test('engine: own providers first, limits respected, then the free sources', async () => {
+  const { engine } = await loaded();
+  const keys = {};
+  engine.secrets = { getApiKey: () => null, getKey: (id) => keys[id] || null, setKey: async (id, k) => { keys[id] = k; return { persisted: true }; }, clearKey: (id) => { delete keys[id]; } };
+  await engine.setProviderKey('fmp', 'test-key-123');
+  let f = await engine.fundamentals('US67066G1040', { force: true });
+  assert.equal(f.data.sources[0], 'Financial Modeling Prep');
+  assert.equal(f.data.from.grossMargin, 'Financial Modeling Prep');
+  assert.ok(f.data.sources.includes('TradingView'), 'the industry comparison still comes from TradingView');
+  assert.ok(Number.isFinite(f.peers?.n));
+  const used = engine.dataSourcesInfo().providers.find((p) => p.id === 'fmp').used;
+  assert.equal(used, 5);
+  // limit almost used up: the provider is skipped and named
+  engine.setProviderConfig('fmp', { perDay: used + 2 });
+  f = await engine.fundamentals('US02079K3059', { force: true });
+  assert.ok(!f.data.sources.includes('Financial Modeling Prep'));
+  assert.match(f.notes.join(' '), /Financial Modeling Prep: Tageslimit erreicht/);
+  // a provider that answers "limit reached" is paused until midnight (UTC)
+  engine.setProviderConfig('fmp', { perDay: 250 });
+  const orig = engine.svc.providerHttp;
+  engine.svc = { ...engine.svc, providerHttp: async () => ({ status: 200, ok: true, data: JSON.stringify({ 'Error Message': 'Limit Reach . Please upgrade your plan' }), headers: { get: () => null } }) };
+  f = await engine.fundamentals('DE0007164600', { force: true });
+  assert.ok(engine.dataSourcesInfo().providers.find((p) => p.id === 'fmp').until > Date.now());
+  engine.svc = { ...engine.svc, providerHttp: orig };
+  // a wrong key is reported by the test
+  await engine.setProviderKey('finnhub', 'falsch-key-1');
+  await assert.rejects(() => engine.testProvider('finnhub'), /abgelehnt/);
+  assert.match((await engine.testProvider('fmp').catch((e) => ({ text: e.message }))).text, /Verbunden|Limit/);
+});
+
+test('engine: kill criteria are checked automatically after saving the thesis', async () => {
+  const { engine, notes } = await loaded();
+  engine.saveThesis('US67066G1040', { thesis: 'x', kill: ['Bruttomarge fällt unter 75 %', 'Großkunden wechseln'] });
+  await new Promise((r) => setTimeout(r, 120));
+  await engine._killRun;
+  const res = engine.theses.US67066G1040.autoKill.results;
+  assert.equal(res['Bruttomarge fällt unter 75 %'].status, 'verletzt');
+  assert.equal(res['Großkunden wechseln'], undefined, 'not measurable: left to the review');
+  assert.ok(notes.some(([t]) => /Kill-Kriterium eingetreten/.test(t)));
+  engine.saveThesis('US67066G1040', { thesis: 'x', kill: ['Bruttomarge fällt unter 75 %', 'Großkunden wechseln'] });
+  assert.ok(engine.theses.US67066G1040.autoKill, 'kept when the thesis is saved again');
+});
+
+test('engine: update notice and contributions', async () => {
+  const { engine, notes } = await loaded();
+  engine.svc = { ...engine.svc, updates: { latestRelease: async () => ({ tag: 'v99.0.0', url: 'https://github.com/Ton107/depotwatch/releases/tag/v99.0.0', notes: '## Neu\n- etwas', assets: [{ name: 'Depotwatch-99.0.0-mac-arm64.dmg', url: 'https://github.com/Ton107/depotwatch/releases/download/v99.0.0/Depotwatch-99.0.0-mac-arm64.dmg' }] }) } };
+  const u = await engine.checkUpdate({ force: true, platform: 'darwin', arch: 'arm64' });
+  assert.equal(u.available, true);
+  assert.equal(u.asset.name, 'Depotwatch-99.0.0-mac-arm64.dmg');
+  assert.ok(notes.some(([t]) => /Neue Version/.test(t)));
+  await engine.skipUpdate('99.0.0');
+  assert.equal(engine.updateInfo().skipped, '99.0.0');
+  const c = await engine.contributions('MAX');
+  assert.ok(c.rows.length >= 4);
+  assert.ok(Math.abs(c.rows.reduce((a, r) => a + r.pp, 0) - c.totalPct) < 1e-6);
+});

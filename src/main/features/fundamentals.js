@@ -7,6 +7,7 @@
 const F = require('../../core/fundamentals');
 const { tradingViewCandidates } = require('../../core/symbols');
 const cal = require('../../core/calendar');
+const K = require('../../core/killcheck');
 
 const FRESH = 12 * 3600e3;          // company figures
 const PEERS_FRESH = 7 * 864e5;      // industry medians
@@ -53,11 +54,12 @@ module.exports = {
         if (!rec) return { key, symbol, error: `Kennzahlen nicht erreichbar (${error}).` };
       }
     }
-    const peers = rec.data.industry ? await this._peers(rec.data.industry, rec.data.sector).catch(() => null) : null;
+    const tvIndustry = rec.data.tvIndustry ?? (rec.data.sources?.includes('TradingView') ? rec.data.industry : '');
+    const peers = tvIndustry ? await this._peers(tvIndustry, rec.data.tvSector ?? rec.data.sector).catch(() => null) : null;
     const name = ins.displayName || ins.name;
     return {
       key, symbol, name, at: rec.at, stale: Boolean(error), error: error ? `Neue Kennzahlen gerade nicht erreichbar, gezeigt wird der Stand vom ${new Date(rec.at).toLocaleDateString('de-DE')}.` : '',
-      data: rec.data, peers,
+      data: rec.data, peers, notes: rec.notes || [],
       rows: F.compare(rec.data, peers).map((r) => ({ ...r, relText: F.relText(r) })),
       kpis: F.kpiSuggestions(rec.data),
       block: F.thesisBlock(rec.data, peers, { day: new Date().toLocaleDateString('de-DE'), name }),
@@ -67,6 +69,8 @@ module.exports = {
 
   async _loadFundamentals(symbol) {
     const c = this.fundCache();
+    // the user's own providers first (they win field by field), then the free sources
+    const prov = this.fromProviders ? await this.fromProviders(symbol) : { parts: [], notes: [] };
     const tickers = tradingViewCandidates(symbol);
     const cols = Array.isArray(c.columns) && c.columns.length >= 8 ? c.columns : F.TV_FUND;
     const [tv, yh] = await Promise.all([
@@ -78,12 +82,12 @@ module.exports = {
       row = tickers.map((t) => tv.data?.[t]).find((v) => v && (v.industry || v.market_cap_basic)) || null;
       if (Array.isArray(tv.valid) && tv.valid.length >= 8 && tv.valid.length < cols.length) c.columns = tv.valid;
     }
-    const data = F.combine(F.fromTradingView(row), yh && !yh.error ? F.fromYahoo(yh) : null);
+    const data = F.mergeSources([...prov.parts, F.fromTradingView(row), yh && !yh.error ? F.fromYahoo(yh) : null]);
     if (!data || (!Object.values(data.m).some(Number.isFinite) && !data.quarters.length)) {
-      const why = [tv?.error && `TradingView: ${tv.error.message}`, yh?.error && `Yahoo: ${yh.error.message}`].filter(Boolean).join(' · ');
+      const why = [...prov.notes, tv?.error && `TradingView: ${tv.error.message}`, yh?.error && `Yahoo: ${yh.error.message}`].filter(Boolean).join(' · ');
       throw new Error(why || 'keine Daten zu diesem Wert');
     }
-    return { at: Date.now(), data };
+    return { at: Date.now(), data, notes: prov.notes };
   },
 
   /** Median of the 40 largest US-listed companies of the industry (the sector if the industry is small). */
@@ -136,6 +140,54 @@ module.exports = {
       text: F.digestText(digest, { thesis: this.theses[key] }),
       fundError: fund?.error || '',
     };
+  },
+
+  /**
+   * Checks the measurable kill criteria of open positions against the latest figures:
+   * after new results, when a thesis changes, otherwise at most weekly (daily for price criteria).
+   * A criterion that newly wobbles or is breached comes as a notification.
+   */
+  async autoCheckKills({ keys, force = false } = {}) {
+    if (this._killRun) return this._killRun;
+    this._killRun = (async () => {
+      const rows = Object.fromEntries(this.positionRows().map((r) => [r.key, r]));
+      const news = [];
+      let touched = false;
+      for (const [key, t] of Object.entries(this.theses)) {
+        if (keys && !keys.includes(key)) continue;
+        const row = rows[key];
+        const rules = (t.kill || []).map((c) => [c, K.parse(c)]).filter(([, r]) => r);
+        if (!row || !rules.length) {
+          if (t.autoKill && !rules.length) { delete t.autoKill; touched = true; }
+          continue;
+        }
+        const ins = this.instruments[key] || {};
+        const release = (ins.symbol && this.earningsOf(ins.symbol)?.last) || 0;
+        const prev = t.autoKill || {};
+        const sameRules = rules.every(([c]) => prev.results?.[c]) && Object.keys(prev.results || {}).length === rules.length;
+        const maxAge = rules.some(([, r]) => r.figure === 'price') ? 20 * 3600e3 : 7 * 864e5;
+        if (!force && sameRules && prev.at && Date.now() - prev.at < maxAge && (prev.release || 0) >= release) continue;
+        const needFigures = rules.some(([, r]) => r.figure !== 'price') && (ins.assetClass || row.assetClass) === 'STOCK';
+        const f = needFigures ? await this.fundamentals(key).catch(() => null) : null;
+        const results = {};
+        for (const [c, rule] of rules) {
+          const r = K.evaluate(rule, { data: f?.data, price: { base: row.price, local: row.priceLocal } });
+          results[c] = { status: r.status, text: r.text };
+          const before = prev.results?.[c]?.status;
+          if ((r.status === 'verletzt' || r.status === 'wackelt') && before !== r.status && before !== 'verletzt') news.push({ key, name: row.name, c, r });
+        }
+        t.autoKill = { at: Date.now(), release, results };
+        touched = true;
+      }
+      if (touched) { this.save('theses'); this.changed(); }
+      if (news.length && this.settings.notifications.killCheck !== false) {
+        const hit = news.find((x) => x.r.status === 'verletzt') || news[0];
+        const title = news.some((x) => x.r.status === 'verletzt') ? 'Kill-Kriterium eingetreten' : 'Kill-Kriterium wackelt';
+        this.notify(title, news.map((x) => `${x.name}: ${x.r.text}`).join('\n').slice(0, 300), { view: 'position', key: hit.key });
+      }
+      return news;
+    })().finally(() => { this._killRun = null; });
+    return this._killRun;
   },
 
   /** Claude writes a short, sourced summary of the results; cached per release. */

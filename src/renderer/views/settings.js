@@ -1,8 +1,12 @@
 import { h } from '../lib/dom.js';
-import { card, attempt, toast, seg, copyText, spinner } from '../lib/ui.js';
+import { card, attempt, toast, seg, copyText, spinner, progress } from '../lib/ui.js';
 import { ago } from '../lib/format.js';
+import { updateDialog } from '../lib/update.js';
 
 let keyInput = '';
+const provKeys = {};      // typed provider keys, survive re-renders
+const provTest = {};      // last test result per provider
+let usageAsked = false;
 let info = null;
 const diag = { busy: false, results: null };
 const HEALTH = { quotes: 'Kurse', search: 'Symbolsuche', macro: 'Makro-Kalender', earningsTv: 'Quartalszahlen (TradingView)', earningsYahoo: 'Quartalszahlen (Yahoo)', news: 'Schlagzeilen', claude: 'Claude', autoImport: 'Auto-Import' };
@@ -46,6 +50,7 @@ export function render(root, s, ctx) {
       check('Morgens wichtige Termine des Tages', st.notifications.calendarDay, (v) => ({ notifications: { calendarDay: v } })),
       check('Tranche eines Tranchenplans erreicht', st.notifications.plans !== false, (v) => ({ notifications: { plans: v } })),
       check('Review nach Quartalszahlen', st.notifications.earningsReview !== false, (v) => ({ notifications: { earningsReview: v } })),
+      check('Kill-Kriterium wackelt oder ist eingetreten', st.notifications.killCheck !== false, (v) => ({ notifications: { killCheck: v } }), 'Messbare Kriterien wie „Bruttomarge fällt unter 60 %“ prüft Depotwatch nach jeden Quartalszahlen selbst.'),
       check('Wochenrückblick am Sonntagabend', st.notifications.weekly !== false, (v) => ({ notifications: { weekly: v } })),
       h('div', { class: 'form-row' }, numberField('Melden, wenn sich eine Position an einem Tag um mindestens … % bewegt (0 = aus)', st.notifications.dayMovePct, (v) => save({ notifications: { dayMovePct: Math.max(0, v || 0) } }), { min: 0, step: 0.5 })))),
     card('Radar & Kalender', null, h('div', { class: 'form' },
@@ -99,6 +104,8 @@ export function render(root, s, ctx) {
     health.length ? h('div', { class: 'tablewrap' }, h('table', null, h('tbody', null, health.map(([k, v]) => h('tr', null,
       h('td', null, h('i', { class: 'dot ' + (v.ok ? 'ok' : 'betroffen'), title: v.ok ? 'funktioniert' : 'Fehler' })), h('td', null, HEALTH[k]), h('td', { class: 'small' }, v.msg), h('td', { class: 'r small mute' }, v.at ? ago(v.at) : '')))))) : h('p', { class: 'mute small' }, 'Noch keine Abfragen seit dem Start.')));
 
+  root.append(dataSourcesCard(s, ctx));
+
   // Claude
   root.append(card('Claude (optional)', s.hasApiKey ? h('span', { class: 'tag good' }, 'API-Key hinterlegt') : h('span', { class: 'tag' }, 'nicht eingerichtet'),
     h('div', { class: 'form' },
@@ -130,6 +137,74 @@ export function render(root, s, ctx) {
       check('ETFs als Aktienfonds behandeln (30 % Teilfreistellung)', st.tax.equityFundExemption > 0, (v) => ({ tax: { equityFundExemption: v ? 0.3 : 0 } })))),
     card('Über Depotwatch', null,
       h('p', { class: 'small' }, `Version ${info?.version || s.version}${info ? ` · Electron ${info.electron}` : ''}`),
+      h('div', { class: 'form', style: { margin: '6px 0 10px' } },
+        check('Automatisch nach neuen Versionen suchen', s.update?.check !== false, (v) => ({ updates: { check: v } }), 'Fragt höchstens alle sechs Stunden bei GitHub nach. Installiert wird nichts von selbst.'),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn small', type: 'button', onclick: async () => {
+            const u = await attempt(() => ctx.api.checkUpdate());
+            if (u) toast(u.error ? `Keine Verbindung zu GitHub: ${u.error}` : u.available ? `Version ${u.latest} ist da.` : 'Du hast die neueste Version.', u.error ? 'bad' : 'info');
+          } }, 'Jetzt nach Updates suchen'),
+          s.update?.available ? h('button', { class: 'btn small primary', type: 'button', onclick: () => updateDialog(s, ctx) }, `Version ${s.update.latest} ansehen`) : null,
+          s.update?.checkedAt ? h('span', { class: 'small mute' }, `zuletzt geprüft ${ago(s.update.checkedAt)}`) : null)),
       h('p', { class: 'small' }, 'Open Source unter der MIT-Lizenz. Kurse, Nachrichten und Termine stammen aus öffentlich zugänglichen Quellen (Yahoo Finance, Google News, TradingView) ohne Gewähr. Depotwatch ist keine Anlage- oder Steuerberatung.'),
       info ? h('p', { class: 'small mute' }, `Daten: ${info.dataDir}${info.keychain === false ? ' · Kein Schlüsselbund verfügbar' : ''}`) : null)));
+}
+
+/** Optional providers with the user's own key: status, calls today, order and limits. */
+function dataSourcesCard(s, ctx) {
+  const ds = s.dataSources;
+  if (!ds) return null;
+  if (!usageAsked && ds.providers.some((p) => p.hasKey)) { usageAsked = true; ctx.api.providerUsage().catch(() => {}); }
+  const reset = new Date(ds.resetAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const fmtN = (n) => Number(n || 0).toLocaleString('de-DE');
+  const row = (p, i) => {
+    const day = p.perDay > 0 ? Math.min(100, (p.used / p.perDay) * 100) : 0;
+    const status = !p.hasKey ? h('span', { class: 'tag' }, 'kein Key')
+      : !p.enabled ? h('span', { class: 'tag' }, 'pausiert')
+        : p.until ? h('span', { class: 'tag warn', title: p.lastError }, `Limit erreicht, ersetzt bis ${new Date(p.until).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`)
+          : p.lastError && p.lastErrorAt > p.lastOkAt ? h('span', { class: 'tag bad', title: p.lastError }, p.lastError)
+            : h('span', { class: 'tag good' }, p.lastOkAt ? 'verbunden' : 'Key hinterlegt');
+    const usage = p.hasKey ? h('div', { class: 'ds-usage' },
+      p.perDay > 0 ? [h('div', { class: 'ds-usage-line' }, h('span', null, `Heute ${fmtN(p.used)} von ${fmtN(p.perDay)} Abrufen`), h('span', { class: 'mute' }, `noch ${fmtN(Math.max(0, p.perDay - p.used))} · neu um ${reset} Uhr`)),
+        progress(day, day >= 90 ? 'warn' : '')] : h('div', { class: 'ds-usage-line' }, h('span', null, `Heute ${fmtN(p.used)} Abrufe`), h('span', { class: 'mute' }, 'ohne Tageslimit')),
+      p.perMinute > 0 ? h('div', { class: 'ds-usage-line small mute' }, h('span', null, `Diese Minute ${p.minuteUsed} von ${p.perMinute}`), p.hdr ? h('span', null, `laut ${p.name}: noch ${fmtN(p.hdr.remaining)}`) : null) : null,
+      p.server && Number.isFinite(p.server.limit) ? h('div', { class: 'ds-usage-line small mute' }, h('span', null, `Laut ${p.name}: ${fmtN(p.server.used)} von ${fmtN(p.server.limit)} Abrufen heute`)) : null) : null;
+    const test = provTest[p.id];
+    return h('div', { class: 'ds-row' + (p.hasKey && p.enabled ? '' : ' off') },
+      h('div', { class: 'ds-head' },
+        h('span', { class: 'ds-rank' }, String(i + 1)),
+        h('b', null, p.name), status,
+        h('div', { class: 'grow' }),
+        h('button', { class: 'btn small', type: 'button', title: 'Früher fragen', 'aria-label': `${p.name} nach oben`, disabled: i === 0, onclick: () => attempt(() => ctx.api.moveProvider(p.id, -1)) }, '↑'),
+        h('button', { class: 'btn small', type: 'button', title: 'Später fragen', 'aria-label': `${p.name} nach unten`, disabled: i === ds.providers.length - 1, onclick: () => attempt(() => ctx.api.moveProvider(p.id, 1)) }, '↓')),
+      h('p', { class: 'small mute ds-info' }, p.info, ' ', h('button', { class: 'link small', type: 'button', onclick: () => ctx.api.openExternal(p.signup) }, 'Kostenlosen Key holen'), ' · ', h('button', { class: 'link small', type: 'button', onclick: () => ctx.api.openExternal(p.pricing) }, 'Tarife')),
+      p.hasKey
+        ? h('div', { class: 'ds-body' }, usage,
+          h('div', { class: 'actions' },
+            h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: p.enabled, onchange: (e) => attempt(() => ctx.api.setProviderConfig(p.id, { enabled: e.target.checked })) }), h('span', null, 'nutzen')),
+            p.usOnlyOption ? h('label', { class: 'check', title: 'Im Gratistarif liefert Finnhub vor allem US-Werte. Mit bezahltem Tarif auch andere Börsen abfragen.' }, h('input', { type: 'checkbox', checked: p.usOnly === false, onchange: (e) => attempt(() => ctx.api.setProviderConfig(p.id, { usOnly: !e.target.checked })) }), h('span', null, 'auch Werte außerhalb der USA')) : null,
+            h('div', { class: 'grow' }),
+            h('button', { class: 'btn small', type: 'button', onclick: async (e) => {
+              const b = e.currentTarget; b.disabled = true; b.replaceChildren(spinner(), ' teste …');
+              try { provTest[p.id] = { ok: true, text: (await ctx.api.testProvider(p.id)).text }; } catch (err) { provTest[p.id] = { ok: false, text: String(err.message || err).replace(/^Error: /, '') }; }
+              ctx.rerender();
+            } }, 'Testen'),
+            h('button', { class: 'btn small danger', type: 'button', onclick: () => attempt(() => ctx.api.clearProviderKey(p.id), 'Key entfernt') }, 'Key entfernen')),
+          test ? h('div', { class: 'notice small ' + (test.ok ? 'info' : 'bad') }, test.text) : null,
+          h('details', { class: 'more' }, h('summary', null, 'Limits anpassen (bei bezahltem Tarif)'),
+            h('div', { class: 'form-row', style: { marginTop: '8px' } },
+              h('label', { class: 'field' }, 'Abrufe pro Tag (0 = ohne)', h('input', { type: 'number', min: 0, value: String(p.perDay), onchange: (e) => attempt(() => ctx.api.setProviderConfig(p.id, { perDay: Number(e.target.value) }), 'Gespeichert') })),
+              h('label', { class: 'field' }, 'Abrufe pro Minute (0 = ohne)', h('input', { type: 'number', min: 0, value: String(p.perMinute), onchange: (e) => attempt(() => ctx.api.setProviderConfig(p.id, { perMinute: Number(e.target.value) }), 'Gespeichert') }))),
+            h('p', { class: 'small mute' }, `Pro Aktie braucht Depotwatch etwa ${p.perStock} Abrufe. Kennzahlen werden höchstens alle 12 Stunden neu geholt, und nur, wenn du sie ansiehst.`)))
+        : h('div', { class: 'actions' },
+          h('input', { type: 'password', placeholder: `API-Key von ${p.name}`, value: provKeys[p.id] || '', autocomplete: 'off', 'aria-label': `API-Key ${p.name}`, oninput: (e) => { provKeys[p.id] = e.target.value; }, style: { maxWidth: '340px' } }),
+          h('button', { class: 'btn primary small', type: 'button', onclick: async () => {
+            const r = await attempt(() => ctx.api.setProviderKey(p.id, provKeys[p.id]));
+            if (r) { provKeys[p.id] = ''; toast(r.persisted ? 'Key sicher gespeichert' : 'Kein Schlüsselbund verfügbar: Der Key gilt nur bis zum Beenden.'); }
+          } }, 'Speichern')));
+  };
+  return card('Datenquellen für Kennzahlen (optional)', null,
+    h('p', { class: 'small' }, 'Mit einem eigenen API-Key holt Depotwatch Kennzahlen, Quartale und Gewinn je Aktie gegen die Erwartung zuerst bei diesen Anbietern, von oben nach unten. Was sie nicht liefern, oder wenn ein Limit erreicht ist, kommt wie bisher kostenlos von TradingView und Yahoo. Keys liegen verschlüsselt im Schlüsselbund und gehen nur an den jeweiligen Anbieter.'),
+    h('div', { class: 'ds-list' }, ds.providers.map(row)),
+    h('p', { class: 'small mute', style: { marginTop: '10px' } }, `Danach: TradingView, Yahoo Finance (kostenlos, inoffiziell). Die Tageslimits der Anbieter beginnen um ${reset} Uhr deiner Zeit neu.`));
 }
