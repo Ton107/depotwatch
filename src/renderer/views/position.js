@@ -60,7 +60,7 @@ export function render(root, s, ctx) {
       kpi('Ø Einstand', price(p.avgCost, B), `gesamt ${money(p.cost, B)}${s.settings.includeFees ? ' inkl. Gebühren' : ''}`),
       p.bench
         ? kpi(`vs. ${s.settings.benchmark.name}`, money(p.bench.diff, B, { sign: true }), `gleiches Geld im Index: ${money(p.bench.benchValue, B)} (${pct(p.bench.benchPct * 100)})`, cls(p.bench.diff))
-        : kpi('Haltedauer', holding(p.holdingDays), p.firstBuy ? `seit ${date(p.firstBuy)}` : '')));
+        : kpi('Haltedauer', holding(p.holdingDays), p.isBenchmark ? 'das ist dein Vergleichsindex' : p.firstBuy ? `seit ${date(p.firstBuy)}` : '')));
   } else if (closed) {
     root.append(h('div', { class: 'kpis' },
       kpi('Status', 'Verkauft', closed.lastActivity ? `zuletzt ${date(closed.lastActivity)}` : ''),

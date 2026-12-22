@@ -14,6 +14,8 @@ const { chooseYahooSymbol, cryptoSymbol, tradingViewCandidates, isinRegion } = r
 const { guessDomain } = require('../core/domains');
 const catalog = require('../core/catalog');
 const D = require('../core/day');
+const C = require('../core/compare');
+const { isBenchmark } = require('../core/indexfamily');
 const { modelId } = require('../services/claude');
 const radarCore = require('../core/radar');
 const cal = require('../core/calendar');
@@ -116,8 +118,12 @@ class Engine extends EventEmitter {
     }
     if (changed) this.save('instruments');
     this.chartCache.clear();
+    if (this._hist && this._hist.account !== (this.settings.account || '')) this._hist = null;
     this.changed();
   }
+
+  /** Transactions of the selected account (all of them when none is selected). */
+  accountTxs() { return this.settings.account ? this.txs.filter((t) => t.account === this.settings.account) : this.txs; }
 
   changed() {
     if (this._emitTimer) return;
@@ -275,7 +281,7 @@ class Engine extends EventEmitter {
   /** Quote with today's five-minute prices; what trades around the clock needs yesterday too. */
   async fetchDay(symbol) {
     const round = D.is24h(symbol, this.quotes[symbol]?.type);
-    const q = await this.svc.yahoo.chart(symbol, round ? '2d' : '1d', '5m');
+    const q = await this.svc.yahoo.chart(symbol, round ? '5d' : '1d', '5m');
     if (!q) return q;
     let points = q.points.map((p) => [p[0], p[1]]);
     let { prevClose } = q;
@@ -377,8 +383,11 @@ class Engine extends EventEmitter {
 
     // benchmark comparison per position (needs daily history of the benchmark)
     const bSeries = this.benchmarkSeries();
-    const bSym = this.settings.benchmark?.symbol;
-    const bench = bSeries ? benchmarkByPosition(this.ledger.open.filter((p) => this.instruments[p.key]?.symbol !== bSym), bSeries, Object.fromEntries(positions.filter((r) => r.priced).map((r) => [r.key, r.value]))) : {};
+    // the index fund itself is not compared with the index: only the time of day of the purchase,
+    // fees and the exchange would differ, which says nothing about the choice
+    for (const r of positions) r.isBenchmark = isBenchmark(r, this.settings.benchmark);
+    const self = new Set(positions.filter((r) => r.isBenchmark).map((r) => r.key));
+    const bench = bSeries ? benchmarkByPosition(this.ledger.open.filter((p) => !self.has(p.key)), bSeries, Object.fromEntries(positions.filter((r) => r.priced).map((r) => [r.key, r.value]))) : {};
 
     // radar / calendar decorations
     const radarList = this.radar.list || {};
@@ -589,9 +598,10 @@ class Engine extends EventEmitter {
 
   async portfolioHistory() {
     const today = localDay();
-    if (this._hist && this._hist.day === today && this._hist.txCount === this.txs.length && this._hist.base === this.base && this._hist.quotesAt === this.status.quotes.at) return this._hist;
+    if (this._hist && this._hist.day === today && this._hist.txCount === this.txs.length && this._hist.base === this.base && this._hist.quotesAt === this.status.quotes.at && this._hist.account === (this.settings.account || '')) return this._hist;
     const quotesAt = this.status.quotes.at;
-    const txs = this.ledger ? this.txs.filter((t) => !this.settings.account || t.account === this.settings.account) : this.txs;
+    const txs = this.accountTxs();
+    const account = this.settings.account || '';
     const from = (this.ledger.firstDate || new Date().toISOString()).slice(0, 10);
     const keys = [...new Set(txs.filter((t) => ['BUY', 'SELL', 'TRANSFER_IN', 'TRANSFER_OUT'].includes(t.type)).map((t) => t.key))];
     const prices = {};
@@ -606,7 +616,7 @@ class Engine extends EventEmitter {
     const bSym = this.settings.benchmark?.symbol;
     if (bSym) { try { bench = await this.dailyInBase(bSym, from); } catch { bench = null; } }
     const h = buildHistory({ transactions: txs, prices, benchmark: bench, to: today });
-    this._hist = { day: today, quotesAt, txCount: this.txs.length, base: this.base, points: h.points, unpriced: [...new Set([...h.unpriced, ...missing])], prices, bench, txs };
+    this._hist = { day: today, account, quotesAt, txCount: this.txs.length, base: this.base, points: h.points, unpriced: [...new Set([...h.unpriced, ...missing])], prices, bench, txs };
     this.changed(); // benchmark comparison may now be available
     return this._hist;
   }
@@ -634,6 +644,26 @@ class Engine extends EventEmitter {
     return data;
   }
 
+  /** Quote for a symbol that is not refreshed all the time (sold positions, the rate for them). */
+  async looseQuote(symbol) {
+    if (this.quotes[symbol]) return this.quotes[symbol];
+    this._loose ||= new Map();
+    const hit = this._loose.get(symbol);
+    if (hit && Date.now() - hit.fetched < 5 * 60e3) return hit;
+    const q = await this.fetchDay(symbol);
+    if (q) this._loose.set(symbol, q);
+    return q;
+  }
+
+  /** Price of one share in the base currency since midnight: { start, end, at }. */
+  async dayAsset(symbol, mid) {
+    const q = await this.looseQuote(symbol);
+    const pair = fxPair(this.base, q?.currency);
+    const fx = pair ? await this.looseQuote(pair) : null;
+    const d = D.dayPosition({ shares: 1, cost: 0, lots: [] }, q, this.base, () => fx, mid);
+    return d.priced ? d : null;
+  }
+
   /** Today from midnight: the axis covers the whole day, the line ends now. */
   async todayChart(key) {
     const now = Date.now();
@@ -642,11 +672,18 @@ class Engine extends EventEmitter {
       const open = this.ledger.open;
       if (!open.some((p) => this.quoteOfKey(p.key))) return { kind: 'value', points: [], baseline: 0 };
       const parts = open.map((p) => D.dayPosition(p, this.quoteOfKey(p.key), this.base, (pair) => this.quotes[pair], mid));
-      return { kind: 'value', currency: this.base, ...D.dayChart(parts, now), session: this.lastSession(), note: 'Von 0 bis 24 Uhr. Vor Börsenöffnung zählt der letzte Kurs von gestern; heute gekaufte Stücke zählen ab ihrem Kaufpreis.' };
+      const c = D.dayChart(parts, now);
+      const bench = await this.benchLine(c.points.map((p) => p.t), '1D');
+      return {
+        kind: 'value', currency: this.base, ...c,
+        points: c.points.map((p, i) => ({ ...p, r: c.baseline > 0 ? (p.v / c.baseline - 1) * 100 : 0, b: bench?.[i] })),
+        ...this.compareInfo('1D', mid), session: this.lastSession(),
+        note: 'Von 0 bis 24 Uhr. Vor Börsenöffnung zählt der letzte Kurs von gestern; heute gekaufte Stücke zählen ab ihrem Kaufpreis.',
+      };
     }
     const sym = this.instruments[key]?.symbol;
     if (!sym) return { kind: 'price', points: [] };
-    const q = this.quotes[sym] || await this.fetchDay(sym);
+    const q = await this.looseQuote(sym);
     const d = D.dayQuote(q, mid);
     if (!d) return { kind: 'price', points: [] };
     const part = { start: d.base, end: d.price, at: d.at };
@@ -654,46 +691,102 @@ class Engine extends EventEmitter {
     return { kind: 'price', currency: q.currency, ...D.dayChart([part], now), session: D.lastSession([row], mid), markers: this.markers(key, mid), note: 'Von 0 bis 24 Uhr. Vor Börsenöffnung steht hier der letzte Kurs von gestern.' };
   }
 
+  /** What the depot chart needs for comparing: index name, securities to pick, own trades. */
+  compareInfo(range, from) {
+    return { benchName: this.settings.benchmark?.name || this.settings.benchmark?.symbol, compare: this.compareList(), trades: this.chartTrades(range, from) };
+  }
+
+  /** The index in percent at the given times of a short chart; null when it has no prices. */
+  async benchLine(times, range) {
+    const sym = this.settings.benchmark?.symbol;
+    if (!sym) return null;
+    try { return (await this.shortLine(sym, times, range)).map((p) => p.v); } catch { return null; }
+  }
+
+  /** One security in percent since midnight ('1D') or since the start of the week window ('1W'). */
+  async shortLine(symbol, times, range) {
+    if (range === '1D') {
+      const a = await this.dayAsset(symbol, D.startOfDay());
+      if (!a) throw new Error('keine Kurse');
+      return times.map((t, i) => ({ t, v: ((i === times.length - 1 ? a.price : a.at(t)) / a.prev - 1) * 100 }));
+    }
+    const a = await this.weekAsset(symbol, this.weekStart(), Date.now());
+    if (!a) throw new Error('keine Kurse');
+    const at = a.reader();
+    return times.map((t) => ({ t, v: (at(t) / a.base - 1) * 100 }));
+  }
+
   /** Last trading day of the depot while no exchange has opened today, else null. */
   lastSession(rows = this.positionRows()) {
     return D.lastSession(rows.filter((r) => r.priced).map((r) => ({ value: r.value, quote: this.quotes[r.symbol], price: r.price, shares: r.shares, symbol: r.symbol })), D.startOfDay());
   }
 
-  /** The last five trading days in half-hour steps. */
-  async weekChart(key) {
-    const keys = key === 'portfolio' ? this.ledger.open.map((p) => p.key) : [key];
-    const series = await this.svc.pool(keys.map((k) => async () => {
-      const sym = this.instruments[k]?.symbol;
-      if (!sym) return null;
-      const q = await this.svc.yahoo.chart(sym, '5d', '30m');
-      const fx = fxPair(this.base, q.currency);
-      const rate = fx ? this.rateOf(fx) : 1;
-      const { div } = major(q.currency);
+  /** One week back: midnight after the close seven days ago, the same start as the "7 Tage" figure. */
+  weekStart() { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - 6); return d.getTime(); }
+
+  /** Half-hour prices of a symbol, kept for ten minutes. */
+  async weekRaw(symbol) {
+    this._week ||= new Map();
+    const hit = this._week.get(symbol);
+    if (hit && Date.now() - hit.at < 10 * 60e3) return hit.raw;
+    // five trading days cover the week; what trades every day needs seven
+    const raw = await this.svc.yahoo.chart(symbol, D.is24h(symbol, this.quotes[symbol]?.type) ? '1mo' : '5d', '30m');
+    this._week.set(symbol, { at: Date.now(), raw });
+    return raw;
+  }
+
+  /** Price of one share in the base currency over the week window, ending with the current quote. */
+  async weekAsset(symbol, start, now) {
+    const raw = await this.weekRaw(symbol);
+    if (!raw) return null;
+    const live = (s, r) => this.quotes[s] || { price: r.price, time: r.time };
+    const price = C.windowPrices(raw, live(symbol, raw), start, now);
+    if (!price) return null;
+    const pair = fxPair(this.base, raw.currency);
+    let rate = null;
+    if (pair) {
+      const fx = await this.weekRaw(pair);
+      rate = fx && C.windowPrices(fx, live(pair, fx), start, now);
       if (!rate) return null;
-      const shares = key === 'portfolio' ? this.ledger.open.find((p) => p.key === k).shares : 1;
-      return { pts: q.points.map(([t, v]) => [t, (v / div / rate) * shares]), local: q.points.map(([t, v]) => [t, v]), currency: q.currency };
-    }), 4);
-    const ok = series.filter(Boolean);
-    if (!ok.length) return { kind: 'value', points: [], baseline: 0 };
-    if (key !== 'portfolio') {
-      const s = ok[0];
-      return { kind: 'price', currency: s.currency, points: s.local.map(([t, v]) => ({ t, v })), baseline: s.local[0]?.[1], markers: this.markers(key, s.local[0]?.[0]) };
     }
-    // combine: union of timestamps rounded to the interval, carry each series forward
-    const step = 1800e3;
-    const slot = (t) => Math.floor(t / step) * step;
-    const times = [...new Set(ok.flatMap((s) => s.pts.map((p) => slot(p[0]))))].sort((a, b) => a - b);
-    const idx = ok.map(() => 0);
-    const last = ok.map((s) => s.pts[0]?.[1]);
-    const points = times.map((t) => {
-      let v = 0;
-      ok.forEach((s, i) => {
-        while (idx[i] < s.pts.length && slot(s.pts[idx[i]][0]) <= t) { last[i] = s.pts[idx[i]][1]; idx[i]++; }
-        v += last[i] || 0;
-      });
-      return { t, v };
-    });
-    return { kind: 'value', currency: this.base, points, baseline: points[0]?.v, note: 'Mit den heutigen Stückzahlen' };
+    return C.inBase(price, major(raw.currency).div, rate);
+  }
+
+  /** The last seven days in half-hour steps, with the shares held at each moment. */
+  async weekChart(key) {
+    const now = Date.now();
+    const start = this.weekStart();
+    if (key !== 'portfolio') {
+      const sym = this.instruments[key]?.symbol;
+      if (!sym) return { kind: 'price', points: [] };
+      const raw = await this.weekRaw(sym);
+      const w = raw && C.windowPrices(raw, this.quotes[sym] || { price: raw.price, time: raw.time }, start, now);
+      if (!w) return { kind: 'price', points: [] };
+      const at = w.reader();
+      return { kind: 'price', currency: raw.currency, points: [{ t: start, v: w.base }, ...w.times.map((t) => ({ t, v: at(t) }))], baseline: w.base, markers: this.markers(key, start) };
+    }
+    const txs = this.accountTxs();
+    const recent = new Set(txs.filter((t) => C.TRADES.includes(t.type) && Date.parse(t.date) > start).map((t) => t.key));
+    const keys = [...new Set([...this.ledger.open.map((p) => p.key), ...recent])];
+    const assets = {};
+    const unpriced = [];
+    await this.svc.pool(keys.map((k) => async () => {
+      const sym = this.instruments[k]?.symbol;
+      const a = sym ? await this.weekAsset(sym, start, now).catch(() => null) : null;
+      if (a) assets[k] = a; else unpriced.push(this.nameOf(k));
+    }), 4);
+    if (!Object.keys(assets).length) return { kind: 'value', points: [], baseline: 0 };
+    // every half hour in which something traded, plus this moment
+    const times = [...new Set([...Object.values(assets).flatMap((a) => a.times), now])].filter((t) => t % 1800e3 === 0 || t === now).sort((a, b) => a - b);
+    let points = C.depotWindow({ txs, assets, times, start });
+    const first = points.findIndex((p) => p.v > 0);
+    points = first < 0 ? [] : points.slice(first);
+    const bench = await this.benchLine(points.map((p) => p.t), '1W');
+    points = points.map((p, i) => ({ ...p, b: bench?.[i] }));
+    return {
+      kind: 'value', currency: this.base, points, baseline: points[0]?.v, unpriced, ...this.compareInfo('1W', start),
+      note: 'Die letzten sieben Tage mit den Stücken, die du jeweils hattest. Gewinn und Rendite ohne neu investiertes Geld.',
+    };
   }
 
   async portfolioChart(range) {
@@ -707,9 +800,7 @@ class Engine extends EventEmitter {
       currency: this.base,
       points: pts.map((p) => ({ t: Date.parse(p.day + 'T12:00:00Z'), v: p.value, inv: p.invested, n: p.netIn, r: p.ret * 100, b: p.benchRet !== undefined ? p.benchRet * 100 : undefined })),
       baseline: pts[0]?.value,
-      benchName: this.settings.benchmark?.name || this.settings.benchmark?.symbol,
-      trades: this.chartTrades(range),
-      compare: this.compareList(),
+      ...this.compareInfo(range),
       unpriced: h.unpriced.map((k) => this.instruments[k]?.name || k),
       note: 'Echte Historie aus deinen Buchungen. Gewinn und Rendite ohne dein neu investiertes Geld; die Rendite ist zeitgewichtet.',
     };
@@ -720,7 +811,7 @@ class Engine extends EventEmitter {
     if (!sym) return { kind: 'price', points: [] };
     let from = this.rangeStart(range);
     if (range === 'MAX') {
-      const first = this.txs.find((t) => t.key === key)?.date.slice(0, 10);
+      const first = this.accountTxs().find((t) => t.key === key)?.date.slice(0, 10);
       const five = this.rangeStart('5Y');
       from = first && first < five ? first : five;
     }
@@ -731,7 +822,7 @@ class Engine extends EventEmitter {
   }
 
   markers(key, fromMs = 0) {
-    return this.txs.filter((t) => t.key === key && (t.type === 'BUY' || t.type === 'SELL') && Date.parse(t.date) >= fromMs)
+    return this.accountTxs().filter((t) => t.key === key && (t.type === 'BUY' || t.type === 'SELL') && Date.parse(t.date) >= fromMs)
       .map((t) => ({ t: Date.parse(t.date), type: t.type, label: `${t.type === 'BUY' ? 'Kauf' : 'Verkauf'} ${fmtNum(t.shares)} × ${fmtNum(t.price)}` }));
   }
 
@@ -1032,6 +1123,7 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
     this.settings = mergeDeep(this.settings, patch);
     this.save('settings');
     if (before.includeFees !== this.settings.includeFees || before.account !== this.settings.account) this.recompute();
+    if (before.account !== this.settings.account) this.portfolioHistory().catch(() => {}); // week, month and year figures of the other account
     if (before.baseCurrency !== this.settings.baseCurrency) {
       for (const ins of Object.values(this.instruments)) if (ins.assetClass === 'CRYPTO' && ins.symbolSource !== 'manual') ins.symbol = cryptoSymbol(ins.key, this.base);
       this.save('instruments');

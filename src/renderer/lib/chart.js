@@ -8,10 +8,16 @@ import { h, clear } from './dom.js';
  *   baseline: number | undefined,
  *   yFmt: v => string, tip: (i, pt) => [title, ...lines],
  *   markers: [{ t, type: 'BUY'|'SELL', label }],
- *   events: [{ t, label, tone: 'up'|'down', tip: [lines] }]   numbered badges under the time axis
- *   trades: [{ t, kind: 'new'|'buy'|'sell'|'exit'|'mixed', tip: [lines] }]   lane above the plot
- *   onEvent: i => void,   click on an event badge
+ *   events: [{ t, label, tone: 'up'|'down', tip: [lines] }]   numbered badges under the plot
+ *   phases: [{ from, to, label, title, short, tone, active, size, tip: [lines], note }]   shaded
+ *     time spans with a (short) name under the plot; note = line for the tooltip inside the span
+ *   trades: [{ t, buy, sell, ... }]   own trades: small bars above the plot, buys up, sells down;
+ *     trades closer than a few pixels share one bar
+ *   tradeTip: trades => [lines],   tooltip of one bar
+ *   onEvent: i => void, onPhase: i => void   click on a badge or a phase name
+ *   onHover: phase index | -1 => void
  *   series[].label: direct label at the end of a line
+ *   series[].points[].h: 1 = held, 0 = not; held stretches are drawn strong, the rest faint
  *   tip lines may be strings or { text, color }
  *   xFmt: t => string,
  *   domain: [from, to]   time axis with fixed ends (the day chart); the line may end earlier
@@ -51,10 +57,12 @@ export function lineChart(box) {
     const W = box.clientWidth || 600;
     const H = box.clientHeight || 300;
     const hasTrades = (cfg.trades || []).length > 0;
-    const hasEvents = (cfg.events || []).length > 0;
-    const padL = 8, padR = 64, padT = hasTrades ? 26 : 10, padB = hasEvents ? 46 : 22;
     const main = series[0].points;
     const t0 = main[0].t, t1 = main[main.length - 1].t;
+    const events = (cfg.events || []).map((ev, k) => ({ ev, k })).filter(({ ev }) => ev.t >= t0 - 864e5 && ev.t <= t1 + 864e5);
+    const phases = (cfg.phases || []).map((ph, k) => ({ ph, k })).filter(({ ph }) => ph.to > t0 && ph.from < t1);
+    const phaseLane = phases.length ? 24 : 0, eventLane = events.length ? 24 : 0;
+    const padL = 8, padR = 64, padT = hasTrades ? 30 : 10, padB = 22 + phaseLane + eventLane;
     let lo = Infinity, hi = -Infinity;
     for (const s of series) for (const p of s.points) if (Number.isFinite(p.v)) { lo = Math.min(lo, p.v); hi = Math.max(hi, p.v); }
     if (Number.isFinite(cfg.baseline)) { lo = Math.min(lo, cfg.baseline); hi = Math.max(hi, cfg.baseline); }
@@ -74,6 +82,16 @@ export function lineChart(box) {
     };
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
 
+    // market phases: shaded spans behind everything else
+    const phaseGeo = phases.map(({ ph, k }) => {
+      const a = X(idxOf(Math.max(ph.from, t0))), b = X(idxOf(Math.min(ph.to, t1)));
+      const w = Math.max(5, b - a), x1 = Math.min(a, W - padR - w), color = ph.tone === 'up' ? 'var(--up)' : 'var(--down)';
+      const el = S('rect', { x: x1, y: padT, width: w, height: H - padT - padB, class: 'phase' + (ph.active ? ' on' : '') }, { fill: color });
+      const bar = S('rect', { x: x1, y: H - padB, width: w, height: 3, rx: 1.5 }, { fill: color });
+      svg.append(el, bar);
+      return { ph, k, x1, x2: x1 + w, el, color };
+    });
+
     // horizontal grid and y labels
     const ticks = 4;
     for (let k = 0; k <= ticks; k++) {
@@ -90,14 +108,33 @@ export function lineChart(box) {
 
     // series (other series are mapped onto the main series' x by time)
     series.forEach((s, si) => {
-      const pts = si === 0 ? s.points.map((p, i) => [X(i), Y(p.v)]) : s.points.filter((p) => Number.isFinite(p.v)).map((p) => [X(idxOf(p.t)), Y(p.v)]);
+      const src = si === 0 ? s.points : s.points.filter((p) => Number.isFinite(p.v));
+      const pts = src.map((p, i) => [si === 0 ? X(i) : X(idxOf(p.t)), Y(p.v)]);
       if (pts.length < 2) return;
-      const d = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join('');
+      const line = (list) => list.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join('');
+      const d = line(pts);
+      if (src.some((p) => p.h !== undefined)) { drawHeld(s, src, pts, line); return; }
       if (s.area) {
         svg.append(S('path', { d: `${d}L${pts[pts.length - 1][0].toFixed(1)},${H - padB}L${pts[0][0].toFixed(1)},${H - padB}Z` }, { fill: s.color, opacity: 0.08 }));
       }
       svg.append(S('path', { d, 'stroke-dasharray': s.dash || '' }, { fill: 'none', stroke: s.color, strokeWidth: s.width || 2, strokeLinejoin: 'round', strokeLinecap: 'round' }));
     });
+
+    /** A compared security: faint over the whole time, strong while it was in the depot. */
+    function drawHeld(s, src, pts, line) {
+      const stroke = { fill: 'none', stroke: s.color, strokeLinejoin: 'round', strokeLinecap: 'round' };
+      svg.append(S('path', { d: line(pts) }, { ...stroke, strokeWidth: 1.3, opacity: 0.5 }));
+      const last = src.length - 1;
+      for (let i = 0; i <= last; i++) {
+        if (!src[i].h) continue;
+        let j = i;
+        while (j < last && src[j + 1].h) j++;
+        if (j > i) svg.append(S('path', { d: line(pts.slice(i, j + 1)) }, { ...stroke, strokeWidth: 2.8 }));
+        // where the holding begins and ends, unless that is outside the chart
+        for (const k of new Set([i, j])) if ((k === i && i > 0) || (k === j && j < last)) svg.append(S('circle', { cx: pts[k][0], cy: pts[k][1], r: 3.6 }, { fill: 'var(--panel)', stroke: s.color, strokeWidth: 2 }));
+        i = j;
+      }
+    }
 
     // direct labels at the line ends, pushed apart so they do not overlap
     const ends = series.filter((s) => s.label).map((s) => {
@@ -112,34 +149,70 @@ export function lineChart(box) {
       svg.append(tx);
     }
 
-    // own buys and sells in a lane above the plot
+    // own trades above the plot: one thin bar per few pixels, buys up and sells down by amount
     const tradeGeo = [];
-    for (const m of cfg.trades || []) {
-      if (m.t < t0 - 864e5 || m.t > t1 + 864e5) continue;
-      const x = X(idxOf(m.t)), y = 12;
-      let mk;
-      if (m.kind === 'new') mk = S('path', { d: `M${x},${y - 6} l6,10 h-12 z` }, { fill: 'var(--up)' });
-      else if (m.kind === 'exit') mk = S('path', { d: `M${x},${y + 6} l6,-10 h-12 z` }, { fill: 'var(--down)' });
-      else if (m.kind === 'sell') mk = S('path', { d: `M${x},${y + 5} l5,-8 h-10 z` }, { fill: 'none', stroke: 'var(--down)', strokeWidth: 1.5 });
-      else if (m.kind === 'mixed') mk = S('path', { d: `M${x},${y - 5} l5,5 l-5,5 l-5,-5 z` }, { fill: 'var(--mute)' });
-      else mk = S('circle', { cx: x, cy: y, r: 3 }, { fill: 'none', stroke: 'var(--up)', strokeWidth: 1.5 });
-      mk.classList.add('trade-mk');
-      svg.append(mk);
-      tradeGeo.push({ x, m, el: mk });
+    if (hasTrades) {
+      const BIN = 7, MID = 14, MAX = 11;
+      const bins = new Map();
+      for (const m of cfg.trades) {
+        if (m.t < t0 - 864e5 || m.t > t1 + 864e5) continue;
+        const k = Math.floor((X(idxOf(m.t)) - padL) / BIN);
+        const bin = bins.get(k) || { x: padL + k * BIN + BIN / 2, buy: 0, sell: 0, list: [] };
+        bin.buy += m.buy || 0; bin.sell += m.sell || 0; bin.list.push(m);
+        bins.set(k, bin);
+      }
+      const top = Math.max(...[...bins.values()].map((b) => Math.max(b.buy, b.sell)), 1);
+      const tall = (v) => (v > 0 ? Math.max(3, Math.sqrt(v / top) * MAX) : 0); // root scale: small trades stay visible
+      svg.append(S('line', { x1: padL, x2: W - padR, y1: MID, y2: MID }, { stroke: 'var(--line)', strokeWidth: 1 }));
+      for (const b of bins.values()) {
+        const up = tall(b.buy), down = tall(b.sell);
+        if (up) svg.append(S('rect', { x: b.x - 2, y: MID - 0.5 - up, width: 4, height: up, rx: 1.5, class: 'trade-mk' }, { fill: 'var(--up)' }));
+        if (down) svg.append(S('rect', { x: b.x - 2, y: MID + 0.5, width: 4, height: down, rx: 1.5, class: 'trade-mk' }, { fill: 'var(--down)' }));
+        tradeGeo.push({ x: b.x, list: b.list });
+      }
     }
 
-    // key events: a faint line through the plot and a numbered badge under the time axis
+    // names of the phases: the number always, the title as long as it does not touch a neighbour
+    const laneY = H - padB + 14;
+    if (phaseGeo.length) {
+      const lo = padL, hi = W - padR + 40;
+      const place = (g, w) => { const c = (g.x1 + g.x2) / 2; g.w = w; g.l = Math.max(lo, Math.min(hi - w, c - w / 2)); };
+      phaseGeo.forEach((g) => place(g, 18));
+      phaseGeo.forEach((g, i) => { const p = phaseGeo[i - 1]; if (p && g.l < p.l + p.w + 4) g.l = p.l + p.w + 4; });
+      for (const g of phaseGeo.slice().sort((a, b) => (b.ph.size || 0) - (a.ph.size || 0))) {
+        const w = 24 + (g.ph.short || g.ph.title).length * 6.9, i = phaseGeo.indexOf(g);
+        const from = i ? phaseGeo[i - 1].l + phaseGeo[i - 1].w + 6 : lo, to = (phaseGeo[i + 1] ? phaseGeo[i + 1].l - 6 : hi) - w;
+        const l = Math.max(from, Math.min(to, (g.x1 + g.x2 - w) / 2)); // centred, moved aside for a neighbour
+        if (l > to || l > g.x2 || l + w < g.x1) continue; // no room next to its span: the number is enough
+        Object.assign(g, { w, l, full: true });
+      }
+      for (const g of phaseGeo) {
+        const el = S('g', { class: 'phase-tag' + (g.ph.active ? ' on' : ''), tabindex: 0, role: 'button', 'aria-label': `${g.ph.title}: ${g.ph.note || ''}` });
+        el.append(S('rect', { x: g.l - 2, y: laneY - 11, width: g.w + 4, height: 22, 'pointer-events': 'all' }, { fill: 'none' })); // the whole name can be clicked
+        el.append(S('rect', { x: g.l, y: laneY - 8, width: 18, height: 16, rx: 5 }, { fill: g.ph.active ? g.color : 'var(--panel)', stroke: g.color, strokeWidth: 1.6 }));
+        const num = S('text', { x: g.l + 9, y: laneY + 4, 'font-size': 11, 'text-anchor': 'middle', 'font-weight': 700 }, { fill: g.ph.active ? 'var(--panel)' : 'var(--ink)' });
+        num.textContent = g.ph.label;
+        el.append(num);
+        if (g.full) { const tx = S('text', { x: g.l + 23, y: laneY + 4, 'font-size': 11.5, 'font-weight': 600 }, { fill: 'var(--ink)' }); tx.textContent = g.ph.short || g.ph.title; el.append(tx); }
+        el.addEventListener('click', () => cfg.onPhase && cfg.onPhase(g.k));
+        el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cfg.onPhase && cfg.onPhase(g.k); } });
+        el.addEventListener('focus', () => markPhase(g.k));
+        el.addEventListener('blur', () => markPhase(-1));
+        svg.append(el);
+      }
+    }
+
+    // single key days: a faint line through the plot and a numbered badge under it
     const eventGeo = [];
     let lastX = -Infinity;
-    (cfg.events || []).forEach((ev, k) => {
-      if (ev.t < t0 - 864e5 || ev.t > t1 + 864e5) return;
+    for (const { ev, k } of events) {
       const xl = X(idxOf(ev.t));
       const x = Math.max(xl, lastX + 20);
       lastX = x;
-      const y = H - padB + 13;
+      const y = H - padB + phaseLane + 13;
       svg.append(S('line', { x1: xl, x2: xl, y1: padT, y2: H - padB, 'stroke-dasharray': '2 3' }, { stroke: 'var(--mute)', strokeWidth: 1, opacity: 0.35 }));
       const g = S('g', { class: 'ev-badge' + (ev.active ? ' on' : ''), tabindex: 0, role: 'button', 'aria-label': (ev.tip || [])[0] || ev.label });
-      g.append(S('circle', { cx: x, cy: y, r: 9 }, { fill: ev.active ? (ev.tone === 'up' ? 'var(--up)' : 'var(--down)') : 'var(--panel)', stroke: ev.tone === 'up' ? 'var(--up)' : 'var(--down)', strokeWidth: 2 }));
+      g.append(S('circle', { cx: x, cy: y, r: 9 }, { fill: ev.active ? (ev.tone === 'up' ? 'var(--up)' : 'var(--down)') : 'var(--panel)', stroke: ev.tone === 'up' ? 'var(--up)' : 'var(--down)', strokeWidth: 1.6 }));
       const tx = S('text', { x, y: y + 4, 'font-size': 11, 'text-anchor': 'middle', 'font-weight': 700 }, { fill: ev.active ? 'var(--panel)' : 'var(--ink)', pointerEvents: 'none' });
       tx.textContent = ev.label;
       g.append(tx);
@@ -147,7 +220,7 @@ export function lineChart(box) {
       g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cfg.onEvent && cfg.onEvent(k); } });
       svg.append(g);
       eventGeo.push({ x, ev });
-    });
+    }
 
     // trade markers
     for (const m of cfg.markers || []) {
@@ -189,7 +262,7 @@ export function lineChart(box) {
     // which point of the main line belongs to a position on the axis
     const indexAt = (x) => (dom ? idxOf(dom[0] + ((x - padL) / (W - padL - padR)) * (dom[1] - dom[0]))
       : Math.max(0, Math.min(n - 1, Math.round(((x - padL) / (W - padL - padR)) * (n - 1)))));
-    geo = { band, indexAt, X, Y, n, main, W, H, padT, padB, padL, padR, vline, dot, series, idxOf, tradeGeo, eventGeo };
+    geo = { band, indexAt, X, Y, n, main, W, H, padT, padB, padL, padR, phaseLane, vline, dot, series, idxOf, tradeGeo, eventGeo, phaseGeo };
     drawRange();
   }
 
@@ -231,18 +304,28 @@ export function lineChart(box) {
     readoutBelow = below;
   }
 
+  /** Highlights one phase (or none with -1), from the chart itself or from the list below it. */
+  let marked = -1;
+  function markPhase(k) {
+    if (!geo || k === marked) return;
+    marked = k;
+    for (const g of geo.phaseGeo) g.el.classList.toggle('hover', g.k === k);
+    cfg.onHover && cfg.onHover(k);
+  }
+
   function clearRange() { if (sel) { sel = null; drawRange(); } }
 
   function fillLines(el, lines) {
     clear(el);
-    const line = (l) => (l && typeof l === 'object' ? h('div', null, l.color ? h('i', { class: 'tip-dot', style: { background: l.color } }) : null, l.text) : h('div', null, l));
+    const line = (l) => (l && typeof l === 'object' ? h('div', { class: [l.strong ? 'tip-strong' : '', l.wrap ? 'tip-wrap' : ''].join(' ').trim() }, l.color ? h('i', { class: 'tip-dot', style: { background: l.color } }) : null, l.text) : h('div', null, l));
     el.append(h('b', null, typeof lines[0] === 'object' ? lines[0].text : lines[0]), ...lines.slice(1).map(line));
   }
 
-  const showTip = (lines, px, r, below) => {
+  const showTip = (lines, px, r, below, top) => {
     fillLines(tip, lines);
     tip.hidden = false;
     tip.classList.toggle('low', Boolean(below));
+    tip.style.top = top === undefined ? '' : `${(top / geo.H) * r.height}px`; // under the names of the phases, so the span stays visible
     const tw = tip.offsetWidth;
     tip.style.left = Math.max(0, Math.min(r.width - tw, (px / geo.W) * r.width - tw / 2)) + 'px';
   };
@@ -263,27 +346,42 @@ export function lineChart(box) {
       return;
     }
     svg.style.cursor = cfg.measure && inPlot(y) ? 'crosshair' : '';
-    // the lanes: own trades above, key events below
-    const lane = y < geo.padT ? geo.tradeGeo : y > geo.H - geo.padB + 2 ? geo.eventGeo : null;
+    const bottom = geo.H - geo.padB;
+    // the lanes: own trades above the plot; phases and single days below it
+    if (y > bottom + 2 && y <= bottom + geo.phaseLane) {
+      const g = geo.phaseGeo.find((q) => x >= q.l - 2 && x <= q.l + q.w + 2) || geo.phaseGeo.find((q) => x >= q.x1 - 2 && x <= q.x2 + 2);
+      markPhase(g ? g.k : -1);
+      geo.vline.style.opacity = 0;
+      geo.dot.style.opacity = 0;
+      if (!g) { tip.hidden = true; return; }
+      svg.style.cursor = 'pointer';
+      showTip(g.ph.tip || [g.ph.title], (g.x1 + g.x2) / 2, r, false, bottom + geo.phaseLane + 2);
+      return;
+    }
+    const lane = y < geo.padT ? geo.tradeGeo : y > bottom + 2 ? geo.eventGeo : null;
     if (lane && lane.length) {
       let best = null;
       for (const g of lane) if (!best || Math.abs(g.x - x) < Math.abs(best.x - x)) best = g;
       if (best && Math.abs(best.x - x) <= 12) {
         geo.vline.setAttribute('x1', best.x); geo.vline.setAttribute('x2', best.x); geo.vline.style.opacity = 0.35;
         geo.dot.style.opacity = 0;
-        const item = best.m || best.ev;
+        markPhase(-1);
         if (best.ev) svg.style.cursor = 'pointer';
-        showTip(item.tip || [item.label || ''], best.x, r, lane === geo.eventGeo);
+        showTip(best.ev ? best.ev.tip || [best.ev.label] : cfg.tradeTip ? cfg.tradeTip(best.list) : [String(best.list.length)], best.x, r, lane === geo.eventGeo);
         return;
       }
     }
+    const inside = geo.phaseGeo.find((q) => x >= q.x1 - 1 && x <= q.x2 + 1);
+    markPhase(inside ? inside.k : -1);
     const i = geo.indexAt(x);
     const p = geo.main[i];
     const px = geo.X(i), py = geo.Y(p.v);
     geo.vline.setAttribute('x1', px); geo.vline.setAttribute('x2', px); geo.vline.style.opacity = 0.35;
     geo.dot.setAttribute('cx', px); geo.dot.setAttribute('cy', py); geo.dot.style.opacity = 1;
     // next to a measured range the readout sits on top, so the tooltip moves down
-    showTip(cfg.tip ? cfg.tip(i, p) : [String(p.v)], px, r, !readout.hidden && !readoutBelow);
+    const lines = cfg.tip ? cfg.tip(i, p) : [String(p.v)];
+    if (inside?.ph.note) lines.push({ text: inside.ph.note, strong: true, color: inside.color });
+    showTip(lines, px, r, !readout.hidden && !readoutBelow);
   });
   const inPlot = (y) => y >= geo.padT - 4 && y <= geo.H - geo.padB + 2;
   svg.addEventListener('pointerdown', (e) => {
@@ -309,6 +407,7 @@ export function lineChart(box) {
   svg.addEventListener('pointerleave', () => {
     if (!geo) return;
     tip.hidden = true;
+    markPhase(-1);
     geo.vline.style.opacity = 0;
     geo.dot.style.opacity = 0;
   });
@@ -317,7 +416,9 @@ export function lineChart(box) {
   ro.observe(box);
 
   return {
-    set(c) { if (!cfg || c.measureKey !== measureKey) sel = null; measureKey = c.measureKey; cfg = c; draw(); },
+    set(c) { if (!cfg || c.measureKey !== measureKey) sel = null; measureKey = c.measureKey; cfg = c; marked = -1; draw(); },
+    /** Highlights a phase from outside (the list under the chart). */
+    mark(k) { markPhase(k); },
     loading(text = 'Lädt …') { cfg = null; sel = null; clear(svg); geo = null; readout.hidden = true; tip.hidden = true; empty.hidden = false; empty.textContent = text; },
     destroy() { ro.disconnect(); document.removeEventListener('keydown', onKey); },
   };

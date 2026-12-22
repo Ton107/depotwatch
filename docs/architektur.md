@@ -8,6 +8,10 @@ src/
     importers/     Trade Republic, allgemeine CSV, Bestandsliste
     ledger.js      Positionen, Ø-Einstand, FIFO, realisierte Gewinne, Jahreswerte
     history.js     Depotwert über die Zeit, zeitgewichtete Rendite, Benchmark-Vergleich
+    compare.js     Haltezeiträume, Kurslinien und Depot über wenige Tage für den Vergleich im Chart
+    keyevents.js   starke Tage, ihre Ursachen, Wirkung eines Zeitraums aufs Depot
+    phases.js      Marktphasen mit Grund, Erkennen neuer Kursrutsche
+    indexfamily.js welchem Index ein Fonds folgt
     tax.js         Steuerschätzung Deutschland
     radar.js       Merkmale, Schlüsselwort-Regeln, Ampel
     calendar.js    Makro- und Quartalstermine, ICS-Export

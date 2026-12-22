@@ -4,6 +4,7 @@
  * so tests and the browser demo run without network access. Never used in the real app.
  */
 const { pool } = require('../services/http');
+const { PHASES } = require('../core/phases');
 
 function seeded(str) {
   let h = 2166136261;
@@ -49,6 +50,20 @@ const SPECIAL = (() => {
   return { [pick(15, 7)]: -0.034, [pick(30, 4)]: 0.026 };
 })();
 
+/** Rough index moves of the real market phases, so the demo charts have something to explain. */
+const PHASE_MOVE = {
+  '2020-02-19': -0.33, '2020-03-23': 0.3, '2022-01-03': -0.2, '2023-03-08': -0.05, '2023-07-31': -0.09, '2024-07-16': -0.08,
+  '2025-01-24': -0.015, '2025-02-19': -0.18, '2025-04-08': 0.15, '2025-10-09': -0.027, '2025-10-29': -0.05, '2026-01-16': -0.021,
+  '2026-02-27': -0.085, '2026-03-30': 0.1, '2026-06-22': -0.045, '2026-07-29': 0.04, '2026-10-06': -0.11, '2026-11-20': 0.06, '2026-12-01': -0.065, '2026-12-15': 0.055,
+};
+const PHASE_DAYS = {};
+for (const p of PHASES) {
+  if (!PHASE_MOVE[p.from]) continue;
+  const list = [];
+  for (let t = Date.parse(p.from) + 864e5; t <= Date.parse(p.to); t += 864e5) if (new Date(t).getUTCDay() % 6) list.push(new Date(t).toISOString().slice(0, 10));
+  for (const d of list) PHASE_DAYS[d] = PHASE_MOVE[p.from] / list.length;
+}
+
 /** Day of the latest (made-up) quarterly results per stock, and the price jump that day. */
 const earnCode = (s) => String(s).split(':').pop().split('.')[0].split('-')[0];
 function fakeLastEarnings(code) {
@@ -76,6 +91,8 @@ function dailySeries(symbol, fromDay) {
   for (let t = start; t <= Date.now(); t += 864e5) {
     const wd = new Date(t).getUTCDay();
     if (!crypto && (wd === 0 || wd === 6)) continue;
+    // a session that has not opened yet has no price
+    if (hoursOf(symbol, new Date(t).toISOString().slice(0, 10))[0] >= Date.now()) continue;
     days.push(new Date(t).toISOString().slice(0, 10));
   }
   // walk backwards from today's price so the series ends where quotes are
@@ -86,7 +103,7 @@ function dailySeries(symbol, fromDay) {
     out[i] = [days[i], Math.round(p * 1000) / 1000];
     const beta = u.beta ?? 1;
     const wd = new Date(days[i] + 'T00:00:00Z').getUTCDay();
-    const common = wd === 0 || wd === 6 ? 0 : beta * MARKET_VOL * marketShock(days[i]);
+    const common = wd === 0 || wd === 6 ? 0 : beta * (MARKET_VOL * marketShock(days[i]) + (PHASE_DAYS[days[i]] || 0));
     const own = Math.sqrt(Math.max(0, u.vol * u.vol - beta * beta * MARKET_VOL * MARKET_VOL));
     const shock = common + (rnd() - 0.5) * 2 * own + earningsJump(symbol, days[i]);
     p = p / (1 + drift + shock);
@@ -94,39 +111,41 @@ function dailySeries(symbol, fromDay) {
   return out;
 }
 
-/** Trading hours in local time: Xetra 9:00 to 17:30, New York 15:30 to 22:00, the rest around the clock. */
-function lastTradingHours(symbol, now) {
-  if (/=X$|-EUR$|-USD$/.test(symbol)) return null;
+const roundClock = (symbol) => /=X$|-EUR$|-USD$/.test(symbol);
+/** Opening and close of a day: Xetra 9:00 to 17:30, New York 15:30 to 22:00 local time, the rest a full UTC day. */
+function hoursOf(symbol, day) {
+  if (roundClock(symbol)) { const t = Date.parse(day + 'T00:00:00Z'); return [t, t + 864e5]; }
   const [h1, m1, h2, m2] = /\./.test(symbol) ? [9, 0, 17, 30] : [15, 30, 22, 0];
-  for (let back = 0; back < 7; back++) {
-    const d = new Date(now); d.setDate(d.getDate() - back);
-    if (d.getDay() === 0 || d.getDay() === 6) continue;
-    const open = new Date(d).setHours(h1, m1, 0, 0), close = new Date(d).setHours(h2, m2, 0, 0);
-    if (open < now) return [open, Math.min(close, now)];
-  }
-  return null;
+  const [y, mo, d] = day.split('-').map(Number);
+  return [new Date(y, mo - 1, d, h1, m1).getTime(), new Date(y, mo - 1, d, h2, m2).getTime()];
 }
 
-function intraday(symbol, range) {
+/** Candles of the last trading days; each day walks from the previous close to its own. */
+function intraday(symbol, range, interval = '5m') {
   const u = info(symbol);
   const now = Date.now();
-  const rnd = seeded(symbol + ':' + range + ':' + new Date().toISOString().slice(0, 10));
-  const daily = dailySeries(symbol, new Date(now - 10 * 864e5).toISOString().slice(0, 10));
-  const prevClose = daily.length > 1 ? daily[daily.length - 2][1] : u.price;
-  const step = range === '5d' ? 30 * 60e3 : 5 * 60e3;
-  const hours = range === '5d' ? null : lastTradingHours(symbol, now);
-  const end = hours ? hours[1] : now;
-  const n = range === '5d' ? 5 * 17 : Math.max(1, Math.floor((end - (hours ? hours[0] : now - (range === '2d' ? 40 : 20) * 3600e3)) / step));
-  // a random walk from the previous close, bent so that it ends at the current price
-  const from = range === '5d' ? (daily[Math.max(0, daily.length - 6)]?.[1] || prevClose) : prevClose;
-  const walk = [0];
-  for (let i = 1; i <= n; i++) walk.push(walk[i - 1] + (rnd() - 0.5) * u.vol / 5);
-  const pts = walk.map((w, i) => {
-    const f = i / n;
-    return [end - (n - i) * step, Math.round(from * (1 + w - f * walk[n]) * (1 + f * (u.price / from - 1)) * 1000) / 1000];
-  });
-  pts[pts.length - 1][1] = u.price;
-  return { symbol, currency: u.cur, exchange: u.ex || '', name: u.name, type: u.type || '', price: u.price, prevClose, time: end, gmtoffset: 0, points: pts };
+  const step = (parseInt(interval, 10) || 5) * 60e3;
+  const days = { '1d': 1, '5d': 5, '1mo': roundClock(symbol) ? 30 : 22 }[range] || 1;
+  const rows = dailySeries(symbol, new Date(now - 50 * 864e5).toISOString().slice(0, 10)).slice(-days - 1);
+  const points = [];
+  let time = now;
+  for (let r = 1; r < rows.length; r++) {
+    const [day, close] = rows[r];
+    const prev = rows[r - 1][1];
+    const [open, shut] = hoursOf(symbol, day);
+    const end = Math.min(shut, now);
+    const n = Math.max(1, Math.floor((end - open) / step));
+    const rnd = seeded(`${symbol}:${day}`);
+    const walk = [0];
+    for (let i = 1; i <= n; i++) walk.push(walk[i - 1] + (rnd() - 0.5) * u.vol / Math.sqrt(n));
+    for (let i = 0; i < n; i++) {
+      const f = (i + 1) / n;
+      const v = (prev + (close - prev) * f) * (1 + walk[i + 1] - f * walk[n]);
+      points.push([open + i * step, Math.round(v * 1000) / 1000]);
+    }
+    time = end;
+  }
+  return { symbol, currency: u.cur, exchange: u.ex || '', name: u.name, type: u.type || '', price: u.price, prevClose: rows[0]?.[1] || u.price, time, gmtoffset: 0, points };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -137,7 +156,7 @@ const yahoo = {
     const hit = UNIVERSE[q] || Object.values(UNIVERSE).find((u) => u.name.toLowerCase().includes(String(q).toLowerCase())) || (BY_SYMBOL[String(q).toUpperCase()] ? { symbol: String(q).toUpperCase(), ...info(String(q).toUpperCase()) } : null);
     return hit ? [{ symbol: hit.symbol, name: hit.name, exchange: hit.ex || 'GER', exchangeName: hit.ex || '', quoteType: hit.type || 'EQUITY' }] : [];
   },
-  async chart(symbol, range = '1d') { await sleep(2); return intraday(symbol, range); },
+  async chart(symbol, range = '1d', interval = '5m') { await sleep(2); return intraday(symbol, range, interval); },
   async daily(symbol, fromDay) { await sleep(2); return { currency: info(symbol).cur, series: dailySeries(symbol, fromDay) }; },
   async nextEarnings(symbol) { const r = seeded(symbol + 'e')(); return Date.now() + Math.floor(10 + r * 70) * 864e5; },
   async profile(symbol) {
@@ -195,6 +214,13 @@ function macroEvents(fromMs, toMs) {
       const ms = weekday(t + 13.5 * 3600e3) + (country === 'EU' ? -45 * 60e3 : country === 'JP' ? -10 * 3600e3 : 0);
       if (ms < fromMs || ms > toMs) return;
       const r = seeded(title + t)();
+      // rate decisions: mostly unchanged, now and then a quarter point as forecast
+      if (/Rate Decision/.test(title)) {
+        const move = r < 0.2 ? -0.25 : r > 0.85 ? 0.25 : 0;
+        const v = ms < Date.now() ? String(Number(forecast) + move) : undefined;
+        out.push({ id: `demo${i}-${t}`, country, title, importance, forecast: v ?? forecast, previous: v ? forecast : previous, unit, actual: v, date: new Date(ms).toISOString() });
+        return;
+      }
       const actual = ms < Date.now() && forecast !== '' ? String(Math.round((Number(forecast) + (r - 0.5) * Math.abs(Number(forecast) || 1) * 0.2) * 100) / 100) : undefined;
       out.push({ id: `demo${i}-${t}`, country, title, importance, forecast, previous, unit, actual, date: new Date(ms).toISOString() });
     });
@@ -304,6 +330,10 @@ const HEADLINES = {
 const news = {
   async headlines(name, opts = {}) {
     await sleep(2);
+    if (opts.from) {
+      const known = PHASES.find((p) => p.from <= opts.to && p.to >= opts.from);
+      return ['Handelsblatt', 'Finanzen.net', 'Reuters', 'Börse Online'].map((source, i) => ({ title: `Börse: ${known ? known.title : 'Anleger werden vorsichtig'}, ${['Kurse geben nach', 'was Anleger wissen sollten', 'Märkte unter Druck', 'der Überblick'][i]} - ${source}`, url: 'https://example.com/news/phase' + i, date: opts.to + 'T1' + i + ':00:00Z', source }));
+    }
     if (opts.day) {
       const short = String(name).split(' ')[0];
       return [

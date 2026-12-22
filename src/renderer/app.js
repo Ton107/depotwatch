@@ -46,7 +46,7 @@ let route = parseHash();
 let pending = false;
 let lastRender = 0;
 let renderTimer = null;
-let lastTxCount = -1;
+let lastCharts = '';
 let setupShown = false;
 const PRINT = /[?&]print=1/.test(location.hash);
 if (PRINT) document.body.classList.add('print');
@@ -164,7 +164,9 @@ window.addEventListener('keydown', (e) => {
 
 // state from the main process
 api.onState((s) => {
-  if (s.transactionsCount !== lastTxCount) { invalidateCharts(); lastTxCount = s.transactionsCount; }
+  // charts of another account, currency or index are never shown
+  const chartsFor = [s.transactionsCount, s.settings.account, s.base, s.settings.benchmark?.symbol].join('|');
+  if (chartsFor !== lastCharts) { invalidateCharts(); lastCharts = chartsFor; }
   state = s;
   render();
 });
@@ -174,7 +176,7 @@ document.getElementById('dialog')?.addEventListener('close', () => { if (pending
 (async () => {
   try {
     [state, meta] = await Promise.all([api.getState(), api.meta().catch(() => null)]);
-    lastTxCount = state.transactionsCount;
+    lastCharts = '';
     render(true);
   } catch (e) {
     clear(main).append(h('div', { class: 'notice bad' }, 'Depotwatch konnte nicht starten: ' + (e.message || e)));

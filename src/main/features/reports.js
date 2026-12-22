@@ -228,7 +228,7 @@ module.exports = {
     const entries = this.journal.filter((j) => j.date.slice(0, 4) === y);
     out.journal = { total: entries.length, decisions: entries.filter((j) => j.kind === 'decision').length, reviews: entries.filter((j) => j.kind === 'review').length };
     out.decisions = entries.filter((j) => j.kind === 'decision').sort((a, b) => a.date.localeCompare(b.date)).slice(-12).map((j) => ({ date: j.date, name: this.instruments[j.key]?.displayName || this.instruments[j.key]?.name || '', text: j.text.split('\n')[0].slice(0, 160) }));
-    out.trades = this.txs.filter((t) => t.date.slice(0, 4) === y && (t.type === 'BUY' || t.type === 'SELL')).length;
+    out.trades = this.accountTxs().filter((t) => t.date.slice(0, 4) === y && (t.type === 'BUY' || t.type === 'SELL')).length;
     out.allocation = this.allocationView(rows).byRisk.map((c) => ({ cls: c.cls, name: c.name, pct: c.pct, target: c.target }));
     return out;
   },

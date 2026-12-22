@@ -362,7 +362,7 @@ test('keyevents: finds the big day, ignores own trades away from the close', () 
   assert.equal(sec.events[0].day, days[60]);
 });
 
-test('keyevents: trade markers and macro ranking', () => {
+test('keyevents: trade markers', () => {
   const txs = [
     { date: '2026-01-05T10:00:00Z', type: 'BUY', key: 'A', shares: 10, amount: 1000 },
     { date: '2026-02-05T10:00:00Z', type: 'BUY', key: 'A', shares: 5, amount: 500 },
@@ -375,13 +375,6 @@ test('keyevents: trade markers and macro ranking', () => {
   assert.ok(m[3].items.find((x) => x.key === 'A').last);
   assert.ok(m[3].items.find((x) => x.key === 'B').first);
   assert.equal(KE.tradeMarkers(txs, {}, '2026-03-01').length, 2);
-
-  const ranked = KE.rankMacro([
-    { title: 'Ifo-Geschäftsklima', importance: 3 },
-    { title: 'Kerninflation', orig: 'Core Inflation Rate YoY', importance: 3 },
-    { title: 'Einzelhandel', importance: 2 },
-  ]);
-  assert.deepEqual(ranked.map((e) => e.title), ['Kerninflation', 'Ifo-Geschäftsklima']);
 });
 
 // ---------------------------------------------------------------- logos

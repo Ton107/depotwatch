@@ -139,28 +139,31 @@ function sliceReturns(points) {
 
 /**
  * Compares each open position with "the same money in the benchmark on the same days":
- * every remaining FIFO lot is replayed into the benchmark at its purchase date.
+ * every remaining FIFO lot is replayed into the benchmark at its purchase date. Positions
+ * bought before the known index prices begin are left out instead of using a later price.
  */
 function benchmarkByPosition(openPositions, benchmark, todayValueByKey) {
   if (!benchmark || !benchmark.length) return {};
   const look = (k) => {
     let v;
     for (const [d, px] of benchmark) { if (d <= k) v = px; else break; }
-    return v ?? benchmark[0][1];
+    // a few days of tolerance: the first price may follow a weekend or a holiday
+    return v ?? (Date.parse(benchmark[0][0]) - Date.parse(k) <= 7 * 864e5 ? benchmark[0][1] : undefined);
   };
   const bNow = benchmark[benchmark.length - 1][1];
   const out = {};
   for (const p of openPositions) {
-    let benchValue = 0, cost = 0;
+    let benchValue = 0, cost = 0, known = true;
     for (const lot of p.lots) {
       const c = lot.shares * lot.costPerShare;
       const bp = look(lot.date.slice(0, 10));
+      if (!bp) known = false;
       if (!bp || !c) continue;
       benchValue += (c / bp) * bNow;
       cost += c;
     }
     const value = todayValueByKey[p.key];
-    if (!cost || value === undefined) continue;
+    if (!known || !cost || value === undefined) continue;
     out[p.key] = { cost, benchValue, value, diff: value - benchValue, benchPct: benchValue / cost - 1, posPct: value / cost - 1 };
   }
   return out;

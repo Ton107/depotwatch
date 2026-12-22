@@ -53,19 +53,11 @@ function runAround(days, i, sigma) {
 }
 
 /**
- * Key days of the whole depot.
- * @param {object} p
- * @param {Array<{day:string, value:number, flow?:number, twr:number}>} p.points  daily history
- * @param {Array} p.transactions   trades (for the holdings on each day)
- * @param {Object<string, Array<[string, number]>>} p.prices  daily prices in the base currency per key
- * @param {Array<[string, number]>} [p.benchmark]
- * @param {Object<string,string>} [p.names]
- * @param {string} [p.from]  first day of the range
- * @param {number} [p.max]   how many events at most
+ * Daily moves of the depot that come only from price changes of what was held the day before, so
+ * own trades at prices away from the close (and their fees) never look like an event.
+ * @returns {Array<{day, prev, ret, gain, prevValue, value, contrib:Array<{key, name, ret, gain, weight}>}>}
  */
-function depotKeyEvents({ points, transactions, prices, benchmark, names = {}, from = '0000-01-01', max = 6 }) {
-  // the move of each day comes only from price changes of what was held the day before, so own
-  // trades at prices away from the close (and their fees) never look like an event
+function dayMoves({ points, transactions, prices, names = {} }) {
   const steps = holdingsTimeline(transactions);
   let si = 0, held = {};
   const days = [];
@@ -85,6 +77,40 @@ function depotKeyEvents({ points, transactions, prices, benchmark, names = {}, f
     }
     days.push({ day: p.day, prev: q.day, ret: gain / q.value, gain, prevValue: q.value, value: p.value, contrib });
   }
+  return days;
+}
+
+/** What a period (after the close of `from` up to the close of `to`) did to the depot. */
+function spanImpact(days, from, to) {
+  let f = 1, gain = 0, n = 0;
+  const by = {};
+  for (const d of days) {
+    if (d.day <= from || d.day > to) continue;
+    f *= 1 + d.ret; gain += d.gain; n++;
+    for (const c of d.contrib) {
+      const x = (by[c.key] ||= { key: c.key, name: c.name, f: 1, gain: 0 });
+      x.f *= 1 + c.ret; x.gain += c.gain;
+    }
+  }
+  if (!n) return null;
+  const contrib = Object.values(by).sort((a, b) => Math.abs(b.gain) - Math.abs(a.gain)).slice(0, 4)
+    .map((x) => ({ key: x.key, name: x.name, ret: x.f - 1, gain: x.gain, share: gain ? x.gain / gain : 0 }));
+  return { ret: f - 1, gain, contrib };
+}
+
+/**
+ * Key days of the whole depot.
+ * @param {object} p
+ * @param {Array<{day:string, value:number, flow?:number, twr:number}>} p.points  daily history
+ * @param {Array} p.transactions   trades (for the holdings on each day)
+ * @param {Object<string, Array<[string, number]>>} p.prices  daily prices in the base currency per key
+ * @param {Array<[string, number]>} [p.benchmark]
+ * @param {Object<string,string>} [p.names]
+ * @param {string} [p.from]  first day of the range
+ * @param {number} [p.max]   how many events at most
+ * @param {Array} [p.days]   dayMoves() of the same input, if already known
+ */
+function depotKeyEvents({ points, transactions, prices, benchmark, names = {}, from = '0000-01-01', max = 6, days = dayMoves({ points, transactions, prices, names }) }) {
   const sigma = robustSigma(days.map((d) => d.ret));
   if (!Number.isFinite(sigma)) return { events: [], sigma };
 
@@ -96,8 +122,8 @@ function depotKeyEvents({ points, transactions, prices, benchmark, names = {}, f
   for (const d of inRange) {
     d.contrib.sort((a, b) => Math.abs(b.gain) - Math.abs(a.gain));
     const bigDay = Math.abs(d.ret) >= Math.max(2.5 * sigma, 0.015);
-    // a single position with a shock (an earnings crash, say) can matter without the whole depot moving much
-    const shock = bigDay ? null : d.contrib.find((c) => Math.abs(c.ret) >= 0.08 && Math.abs(c.gain) >= 0.006 * d.prevValue);
+    // a single position with a shock (an earnings crash, say) counts even on a milder day of the depot
+    const shock = bigDay || Math.abs(d.ret) < 0.01 ? null : d.contrib.find((c) => Math.abs(c.ret) >= 0.08 && Math.abs(c.gain) >= 0.006 * d.prevValue && Math.sign(c.gain) === Math.sign(d.ret));
     if (!bigDay && !shock) continue;
     const denom = Math.max(d.prevValue, 0.25 * typical);
     const score = Math.max(Math.abs(d.gain), shock ? Math.abs(shock.gain) : 0) / denom;
@@ -143,8 +169,8 @@ function securityKeyEvents(series, { benchmark, from = '0000-01-01', max = 5, cr
   return { events, sigma };
 }
 
-/** Number of events that fit a chart range. */
-const MAX_EVENTS = { '1M': 3, '3M': 4, YTD: 6, '1Y': 6, '3Y': 8, MAX: 8 };
+/** Number of single days that fit a chart range next to the market phases. */
+const MAX_EVENTS = { '1M': 2, '3M': 3, YTD: 3, '1Y': 4, '3Y': 4, MAX: 4 };
 
 /**
  * Buy and sell markers per day: new positions and complete sales stand out, top-ups stay quiet.
@@ -171,22 +197,53 @@ function tradeMarkers(transactions, names = {}, from = '0000-01-01') {
   });
 }
 
-/** Most telling macro events of a day: rate decisions and inflation first. */
-const MACRO_PRIORITY = [
-  /zins|interest rate|rate decision|fomc|federal funds|ezb|ecb|boj/i,
-  /inflation|cpi|verbraucherpreis|pce|ppi/i,
-  /non.?farm|arbeitsmarkt|payroll|unemployment|arbeitslos/i,
-  /gdp|bip|wachstum/i,
-  /pmi|ifo|ism|einkaufsmanager/i,
-];
-/** High-importance calendar entries (importance 3, see calendar.fromTradingView), most telling first. */
-function macroPriority(e) {
-  const t = `${e.title || ''} ${e.orig || ''}`;
-  const i = MACRO_PRIORITY.findIndex((r) => r.test(t));
-  return i < 0 ? 9 : i;
-}
-function rankMacro(list) {
-  return list.filter((e) => (e.importance ?? 0) >= 3).sort((a, b) => macroPriority(a) - macroPriority(b));
+/** "3,4%", "187K", "4.25 %" -> number; empty or unreadable -> undefined. */
+function figure(s) {
+  const m = String(s ?? '').replace(/\u2212/g, '-').replace(',', '.').match(/-?\d+(\.\d+)?/);
+  return m ? Number(m[0]) : undefined;
 }
 
-module.exports = { depotKeyEvents, securityKeyEvents, tradeMarkers, rankMacro, macroPriority, robustSigma, priceAt, MAX_EVENTS, addDays };
+const PLACE = { US: 'US', EU: 'Eurozone', JP: 'Japan' };
+const BANK = { US: 'Fed', EU: 'EZB', JP: 'Bank of Japan' };
+const de = (v, unit = ' %') => v.toLocaleString('de-DE', { maximumFractionDigits: 2 }) + unit;
+
+/**
+ * Whether a release can explain a big market day: a rate decision that changed the rate, or US and
+ * euro area data far from the forecast that points the same way as the market. Everything
+ * published as expected, and data of smaller markets, explains nothing.
+ * @param {object} e  calendar entry { orig, title, region, importance, actual, forecast, previous }
+ * @param {number} move  market move of the day (0.02 = +2 %)
+ */
+function macroCause(e, move) {
+  if ((e.importance ?? 0) < 3 || !PLACE[e.region]) return null;
+  const t = `${e.orig || ''} ${e.title || ''}`;
+  const a = figure(e.actual), f = figure(e.forecast), p = figure(e.previous);
+  if (a === undefined) return null;
+  const up = move > 0;
+  if (/interest rate decision|rate decision|zinsentscheid|deposit facility/i.test(t)) {
+    // no change explains nothing, and neither does a move against it (a hike on a day that rose)
+    if (p === undefined || Math.abs(a - p) < 0.05 || (a < p) !== up) return null;
+    const surprise = f !== undefined && Math.abs(a - f) >= 0.05;
+    return { rank: 3, title: `${BANK[e.region]} ${a > p ? 'erhöht' : 'senkt'} den Leitzins`, detail: `${de(p)} auf ${de(a)}${surprise ? ', überraschend' : ''}` };
+  }
+  if (e.region === 'JP' || f === undefined) return null;
+  const diff = a - f;
+  const place = PLACE[e.region];
+  const data = (rank, what, unit) => ({ rank, title: `${what} ${diff > 0 ? 'höher' : 'niedriger'} als erwartet`, detail: `${de(a, unit)} statt ${de(f, unit)}` });
+  // higher inflation than expected weighs on the market, lower helps
+  if (/inflation|\bcpi\b|\bpce\b|\bppi\b|verbraucherpreis|erzeugerpreis/i.test(t)) return Math.abs(diff) >= 0.095 && (diff < 0) === up ? data(2, `${place === 'US' ? 'US-Inflation' : 'Inflation der Eurozone'}`, ' %') : null;
+  if (e.region !== 'US') return null;
+  if (/non ?-?farm|payroll/i.test(t)) { const k = Math.abs(a) >= 10000 ? 1000 : 1; return Math.abs(diff) / k >= 50 ? { rank: 2, title: `US-Arbeitsmarkt ${diff > 0 ? 'stärker' : 'schwächer'} als erwartet`, detail: `${de(a / k, '.000')} neue Stellen statt ${de(f / k, '.000')}` } : null; }
+  if (/unemployment rate|arbeitslosenquote/i.test(t)) return Math.abs(diff) >= 0.2 ? data(2, 'US-Arbeitslosenquote', ' %') : null;
+  if (/\bgdp\b|\bbip/i.test(t)) return Math.abs(diff) >= 0.5 ? data(1, 'US-Wachstum', ' %') : null;
+  return null;
+}
+
+/** The release of a day that best explains the move, or null. */
+function bestMacroCause(list, move) {
+  const order = { US: 0, EU: 1, JP: 2 };
+  return (list || []).map((e) => ({ e, c: macroCause(e, move) })).filter((x) => x.c)
+    .sort((a, b) => b.c.rank - a.c.rank || order[a.e.region] - order[b.e.region]).map((x) => ({ ...x.c, day: x.e.day }))[0] || null;
+}
+
+module.exports = { dayMoves, spanImpact, depotKeyEvents, securityKeyEvents, tradeMarkers, macroCause, bestMacroCause, robustSigma, priceAt, MAX_EVENTS, addDays };

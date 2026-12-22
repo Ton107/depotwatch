@@ -117,6 +117,7 @@ export function render(root, s, ctx) {
 
   // benchmark comparison per position
   const withBench = s.positions.filter((p) => p.bench);
+  const itself = s.positions.filter((p) => p.isBenchmark);
   const bn = s.settings.benchmark?.name || 'Benchmark';
   const sumDiff = withBench.reduce((a, p) => a + p.bench.diff, 0);
   const benchRows = withBench.sort((a, b) => b.bench.diff - a.bench.diff).map((p) => h('tr', { class: 'click', onclick: () => ctx.go('position', p.key) },
@@ -131,8 +132,9 @@ export function render(root, s, ctx) {
   root.append(h('section', { class: 'card flush' },
     h('header', null, h('h2', null, `Einzelwerte gegen ${bn}`), h('div', { class: 'grow' }),
       withBench.length ? h('span', { class: cls(sumDiff) + ' num' }, `Summe ${money(sumDiff, B, { sign: true })}`) : null),
-    h('p', { class: 'mute small', style: { padding: '0 18px' } }, `Jeder noch offene Kauf wird so nachgerechnet, als hättest du dasselbe Geld am selben Tag in den ${bn} gesteckt. Positiv heißt: Die Einzelaktie war besser als der Index.`),
-    withBench.length ? benchTable : h('p', { class: 'mute', style: { padding: '0 18px 18px' } }, 'Der Vergleich erscheint, sobald die Kurshistorie geladen ist. Öffne dazu in der Übersicht einmal den Chart mit „1J“ oder „Max“.')));
+    h('p', { class: 'mute small', style: { padding: '0 18px' } }, `Jeder noch offene Kauf wird so nachgerechnet, als hättest du dasselbe Geld am selben Tag zum Schlusskurs in den ${bn} gesteckt. Positiv heißt: Die Position war besser als der Index.`),
+    itself.length ? h('p', { class: 'mute small', style: { padding: '0 18px' } }, h('b', null, itself.map((p) => p.name).join(', ')), itself.length === 1 ? ' bildet genau diesen Index ab und fehlt deshalb hier.' : ' bilden genau diesen Index ab und fehlen deshalb hier.', ' Ein Unterschied käme nur daher, dass du nicht zum Schlusskurs gekauft hast, sowie von Gebühren und dem Handelsplatz.') : null,
+    withBench.length ? benchTable : itself.length === s.positions.length ? null : h('p', { class: 'mute', style: { padding: '0 18px 18px' } }, 'Der Vergleich erscheint, sobald die Kurshistorie geladen ist. Öffne dazu in der Übersicht einmal den Chart mit „1J“ oder „Max“.')));
 
   // closed positions
   if (s.closed.length) {

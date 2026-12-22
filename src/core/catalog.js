@@ -216,6 +216,7 @@ function search(q, extra = [], limit = 8) {
     .map(({ e }) => { const { _hay, ...rest } = e; return { ...rest, wkn: wknOf(rest.isin, rest.wkn) }; });
 }
 
-function byIsin(isin) { return ENTRIES.find((e) => e.isin === isin) || null; }
+function byIsin(isin) { return ENTRIES.find((e) => e.isin && e.isin === isin) || null; }
+function bySymbol(symbol) { return ENTRIES.find((e) => e.symbol && e.symbol === symbol) || null; }
 
-module.exports = { search, byIsin, wknOf, isIsin, fold, size: ENTRIES.length };
+module.exports = { search, byIsin, bySymbol, wknOf, isIsin, fold, size: ENTRIES.length };

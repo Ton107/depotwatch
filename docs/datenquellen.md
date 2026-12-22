@@ -11,8 +11,9 @@ Depotwatch nutzt frei erreichbare Schnittstellen. Sie sind **nicht offiziell dok
 | Makrokalender | TradingView Economic Calendar, ersatzweise Forex Factory (nur laufende Woche) | einmal am Tag |
 | Schlagzeilen | Google News RSS | einmal am Tag oder auf Knopfdruck |
 | Website für das Logo (falls nicht in der eingebauten Liste) | Yahoo Finance, Unternehmens- bzw. Fondsprofil | einmal je Wertpapier, bei Misserfolg erneut nach 14 Tagen |
-| Schlagzeilen zu einem wichtigen Tag im Chart | Google News RSS, Suche auf diesen Tag begrenzt | nur auf Knopfdruck |
-| Makrodaten früherer Tage (Ursachen im Chart) | TradingView-Wirtschaftskalender | einmal je Ereignistag, danach gespeichert |
+| Schlagzeilen zu einem Tag oder einer Marktphase im Chart | Google News RSS, Suche auf diese Zeit begrenzt | nur auf Knopfdruck |
+| Gründe für Marktphasen im Chart | eingebaute Liste (offline, [Marktphasen](marktphasen.md)); für Kursrutsche des Index, die dort fehlen, Google News RSS mit einer allgemeinen Börsensuche ohne deine Werte | einmal je Kursrutsch, danach gespeichert |
+| Makrodaten früherer Tage (Ursachen im Chart) | TradingView-Wirtschaftskalender: USA, Eurozone, Japan | einmal je Tag mit starker Marktbewegung, danach gespeichert |
 | Logos | Google Favicon-Dienst | einmal pro Wertpapier |
 | Kennzahlen eines Unternehmens, Quartalsverlauf | TradingView Screener, ergänzt um Yahoo `quoteSummary` (Gewinn je Aktie gegen Erwartung, Schätzungen) | beim Öffnen von „These & Journal“, höchstens alle 12 Stunden |
 | Branchenmedian | TradingView Screener: die 40 größten US-gelisteten Werte derselben Branche (bei weniger als 6 Werten der Sektor) | einmal pro Woche je Branche |

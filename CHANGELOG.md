@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.7.0 – 2026-12-22
+
+### Neu
+
+- **Rendite und Vergleich auch für „1T“ und „1W“:** Die relative Ansicht, der Index und einzelne Wertpapiere gehen jetzt in jedem Zeitraum. In der Vergleichsliste stehen zusätzlich die Werte deiner Watchlist.
+- **Verglichene Wertpapiere über den ganzen Zeitraum:** Die Linie läuft auch vor dem Kauf und nach dem Verkauf weiter. Kräftig ist sie, solange der Wert in deinem Depot lag, sonst dünn; Punkte markieren Kauf und Verkauf. Die Legende nennt die Haltedauer und was der Kurs in dieser Zeit gemacht hat.
+- **Marktphasen:** Große Abverkäufe und Erholungen sind im Chart als Zeitspanne markiert, mit dem Grund darunter, zum Beispiel „Iran-Krieg“ oder „Nvidia-Krise“. Beim Drüberfahren hebt sich die Spanne hervor. Die Liste unter dem Chart zeigt Begründung, Wirkung auf dein Depot, stärkste Tage und auf Knopfdruck Schlagzeilen aus der Zeit. Markiert wird nur, was dich oder den Index wirklich stark bewegt hat. Wie das entschieden wird, steht in [docs/marktphasen.md](docs/marktphasen.md).
+
+### Geändert
+
+- **Käufe und Verkäufe über dem Chart** sind jetzt dünne Striche: Käufe nach oben, Verkäufe nach unten, je höher, desto größer. Was dicht beieinander liegt, teilt sich einen Strich; beim Drüberfahren stehen Summe und größte Trades. Die Symbole überlappen sich dadurch auch über viele Jahre nicht mehr.
+- **Einzelne wichtige Tage** erscheinen nur noch mit einem klaren Grund: Quartalszahlen, eine echte Zinsänderung, Daten weit neben der Erwartung oder eine Position, die den Tag bestimmt hat.
+- **Einzelwerte gegen den Index:** Hältst du den Vergleichsindex selbst als ETF, wird er nicht mehr mit sich selbst verglichen. Der angezeigte Unterschied kam nur daher, dass der Index zum Schlusskurs gerechnet wird und du zu einer anderen Uhrzeit gekauft hast, dazu Gebühren und Handelsplatz.
+
+### Behoben
+
+- **Falsche Ursachen im Chart:** Zinsentscheide aus Großbritannien und Daten, die wie erwartet ausfielen, standen als Grund für starke Tage im Chart. Es zählte jeder Termin des Tages, egal ob er etwas erklärt.
+- **Mehrere Depots:** Käufe, Verkäufe und die Vergleichsliste im Chart zeigten alle Depots statt nur des gewählten. Nach einem Wechsel blieb der alte Chart stehen.
+- Der Vergleich einzelner Positionen mit dem Index konnte für ältere Käufe einen zu späten Indexkurs nehmen, solange die Kurshistorie noch nicht vollständig geladen war.
+- Die Vergleichsliste endete nach 24 Werten.
+
 ## 1.6.0 – 2026-12-22
 
 ### Neu

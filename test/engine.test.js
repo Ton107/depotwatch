@@ -230,19 +230,88 @@ test('engine: chart events, trade markers and comparison lines', async () => {
   assert.ok(c.trades.some((t) => t.kind === 'new'));
   assert.ok(c.compare.some((x) => x.key === 'US67066G1040' && x.open));
   const ev = await engine.chartEvents({ range: 'MAX' });
-  assert.ok(ev.events.length >= 1 && ev.events.length <= 8);
-  for (const e of ev.events) {
-    assert.ok(e.title && Array.isArray(e.causes));
-    assert.ok(Math.abs(e.gain - e.contrib.reduce((a, x) => a + x.gain, 0)) < 1e-6 || e.contrib.length === 4);
+  assert.ok(ev.phases.length <= 6 && ev.events.length <= 4);
+  for (const e of [...ev.phases, ...ev.events]) {
+    assert.ok(e.title);
+    assert.ok(e.contrib.length <= 4 && Number.isFinite(e.ret) && Number.isFinite(e.gain));
   }
-  const ov = await engine.chartOverlay({ key: 'US67066G1040', range: 'MAX' });
+  for (const [i, x] of ev.phases.entries()) {
+    assert.ok(x.from < x.to && x.reason);
+    assert.ok(!i || ev.phases[i - 1].to <= x.from, 'phases do not overlap');
+  }
+  assert.ok(ev.events.every((e) => e.causes.length || Math.abs(e.contrib[0].ret) >= 0.08), 'only days with a reason');
+  const text = JSON.stringify(ev);
+  assert.ok(!/Großbritannien|BoE/.test(text), 'British data is no cause');
+
+  // sold in August 2025: the line covers the whole period, marked where it was held
+  const chart = await engine.chart({ key: 'portfolio', range: 'MAX' });
+  const ov = await engine.chartOverlay({ key: 'DE0007164600', range: 'MAX' });
   assert.equal(ov.points[0].v, 0);
-  assert.ok(ov.sinceBuy);
-  assert.equal(ov.start, '2025-03-04');
+  assert.ok(ov.points.length >= chart.points.length - 5);
+  assert.ok(ov.points[ov.points.length - 1].t >= chart.points[chart.points.length - 1].t - 864e5, 'goes on after the sale');
+  assert.equal(ov.held.length, 1);
+  assert.equal(new Date(ov.held[0].to).toISOString().slice(0, 10), '2025-08-12');
+  const held = ov.points.filter((x) => x.h);
+  assert.ok(held.length > 20);
+  assert.ok(held.every((x) => x.t <= Date.parse('2025-08-13T00:00:00Z')));
+  const later = await engine.chartOverlay({ key: 'DE0007164600', range: '1M' });
+  assert.ok(later.points.length > 10 && later.points.every((x) => x.h === 0), 'also in a period without any holding');
   const inst = await engine.chartEvents({ key: 'US67066G1040', range: '1Y' });
-  assert.ok(Array.isArray(inst.events));
+  assert.ok(Array.isArray(inst.events) && Array.isArray(inst.phases));
+  const old = await engine.eventHeadlines({ from: '2026-02-27', to: '2026-03-30' });
+  assert.ok(old.headlines.length);
   const news = await engine.eventHeadlines({ day: '2026-06-01', keys: ['US67066G1040'] });
   assert.ok(Array.isArray(news.headlines));
+});
+
+test('engine: return and comparison lines in the day and week chart', async () => {
+  const { engine } = await loaded();
+  await engine.refreshQuotes();
+  engine.watchlist = [{ id: 'w', symbol: 'MSFT', name: 'Microsoft' }];
+  for (const range of ['1D', '1W']) {
+    const c = await engine.chart({ key: 'portfolio', range });
+    assert.ok(c.points.length > 2, range);
+    assert.ok(Math.abs(c.points[0].r) < 0.05);
+    assert.ok(c.points.every((p) => Number.isFinite(p.r) && Number.isFinite(p.b)), range + ' has return and index');
+    assert.ok(c.benchName && c.compare.some((x) => x.watch && x.name === 'Microsoft'));
+    for (const key of ['US67066G1040', 'DE0007164600', 'watch:MSFT']) {
+      const ov = await engine.chartOverlay({ key, range });
+      assert.ok(ov.points.length > 2, `${range} ${key}`);
+      assert.ok(ov.points.every((p) => Number.isFinite(p.v)));
+      assert.equal(ov.watch, key.startsWith('watch:'));
+      assert.equal(ov.points[0].h, key === 'US67066G1040' ? 1 : key.startsWith('watch:') ? undefined : 0);
+    }
+  }
+  const w = await engine.chart({ key: 'portfolio', range: '1W' });
+  const v = engine.snapshot().totals.value;
+  assert.ok(Math.abs(w.points[w.points.length - 1].v / v - 1) < 0.002, 'the week chart ends at the value of the depot');
+});
+
+test('engine: charts only show the chosen account', async () => {
+  const { engine } = await loaded();
+  engine.importText('other.csv', 'datetime,date,account_type,category,type,asset_class,name,symbol,shares,price,amount,fee,tax,currency,transaction_id\n"2025-06-02T10:00:00.000Z","2025-06-02","ZWEITDEPOT","TRADING","BUY","STOCK","Apple","US0378331005","10","180","-1800","-1","","EUR","x-1"\n');
+  await engine.resolveSymbols();
+  await engine.refreshQuotes();
+  const all = await engine.chart({ key: 'portfolio', range: 'MAX' });
+  assert.ok(all.compare.some((x) => x.key === 'US0378331005'));
+  engine.setSettings({ account: 'ZWEITDEPOT' });
+  const one = await engine.chart({ key: 'portfolio', range: 'MAX' });
+  assert.deepEqual(one.compare.filter((x) => !x.watch).map((x) => x.key), ['US0378331005']);
+  assert.equal(one.trades.length, 1);
+  assert.ok(one.points[0].t > all.points[0].t, 'begins with the first purchase of this account');
+});
+
+test('engine: the index fund is not compared with itself', async () => {
+  const { engine } = await loaded();
+  await engine.portfolioHistory();
+  // listed on another exchange than the index in the settings: still the same fund
+  engine.instruments.IE00B4L5Y983.symbol = 'IWDA.AS';
+  await engine.refreshQuotes();
+  const s = engine.snapshot();
+  const world = s.positions.find((p) => p.key === 'IE00B4L5Y983');
+  assert.ok(world.isBenchmark);
+  assert.equal(world.bench, null);
+  assert.ok(s.positions.find((p) => p.key === 'US67066G1040').bench);
 });
 
 test('engine: logos are found without manual work, a typed domain stays', async () => {

@@ -36,6 +36,7 @@ const cards = new Map();   // key -> { el, refresh, at }
 
 export function invalidateCharts() { cache.clear(); extra.clear(); for (const c of cards.values()) c.at = 0; }
 
+const DAY = 864e5;
 const dayLabel = (day, opts = { day: 'numeric', month: 'short', year: 'numeric' }) => new Date(day + 'T12:00:00Z').toLocaleDateString('de-DE', opts);
 
 /**
@@ -66,7 +67,7 @@ export function chartCard(o) {
   const modeWrap = h('div');
   let seq = 0;              // ignores answers of an older refresh
   let current = null;       // { d, events, overlays }
-  let openEvent = -1;
+  let openEvent = -1;       // index in the list of phases and key days
   let showAllEvents = false;
   let showNote = false;
   let shown = '';           // period on screen: refreshing it does not blank the chart
@@ -75,7 +76,7 @@ export function chartCard(o) {
 
   function controls() {
     segWrap.replaceChildren(seg(RANGES, p.range, (r) => { p.range = r; openEvent = -1; controls(); refresh(); }, 'Zeitraum'));
-    modeWrap.replaceChildren(isDepot && isHistory()
+    modeWrap.replaceChildren(isDepot
       ? seg([['value', 'Wert'], ['return', 'Rendite']], p.mode, (m) => { p.mode = m; if (m === 'value') p.compare = []; controls(); refresh(); }, 'Darstellung')
       : '');
   }
@@ -99,7 +100,7 @@ export function chartCard(o) {
 
   /** "Vergleichen" button with a fold-out list; picked lines show as small removable chips. */
   function compareChips(d) {
-    if (!isDepot || !isHistory() || !d) { compareRow.replaceChildren(); return; }
+    if (!isDepot || !d) { compareRow.replaceChildren(); return; }
     const list = d.compare || [];
     const colors = colorsFor(list);
     const benchOn = p.bench && p.mode === 'return';
@@ -112,7 +113,8 @@ export function chartCard(o) {
     const q = menuFilter.trim().toLowerCase();
     const match = (x) => !q || x.name.toLowerCase().includes(q);
     const open = list.filter((x) => x.open && match(x));
-    const sold = list.filter((x) => !x.open && match(x));
+    const sold = list.filter((x) => !x.open && !x.watch && match(x));
+    const watch = list.filter((x) => x.watch && match(x));
     const short = (day) => (day ? dayLabel(day, { month: 'short', year: '2-digit' }) : '');
     const search = h('input', { type: 'search', placeholder: 'Wert suchen …', value: menuFilter, 'aria-label': 'Wert suchen',
       oninput: (e) => { menuFilter = e.target.value; const pos = e.target.selectionStart; compareChips(d); const n = compareRow.querySelector('.cmp-menu input'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } } });
@@ -121,7 +123,8 @@ export function chartCard(o) {
       d.benchName && (!q || d.benchName.toLowerCase().includes(q)) ? [h('div', { class: 'cmp-group' }, 'Index'), item(d.benchName, 'Vergleichsindex', benchOn, 'var(--accent)', () => { p.bench = !benchOn; if (p.bench) p.mode = 'return'; controls(); draw(); }, true)] : null,
       open.length ? [h('div', { class: 'cmp-group' }, 'Im Depot'), ...open.map((x) => item(x.name, x.first ? `seit ${short(x.first)}` : '', p.compare.includes(x.key), colors[x.key] || 'var(--mute)', () => togglePos(x.key)))] : null,
       sold.length ? [h('div', { class: 'cmp-group' }, 'Verkauft'), ...sold.map((x) => item(x.name, x.last ? `bis ${short(x.last)}` : '', p.compare.includes(x.key), colors[x.key] || 'var(--mute)', () => togglePos(x.key)))] : null,
-      !open.length && !sold.length && q ? h('p', { class: 'mute small', style: { padding: '6px 10px' } }, 'Kein Treffer.') : null,
+      watch.length ? [h('div', { class: 'cmp-group' }, 'Watchlist'), ...watch.map((x) => item(x.name, '', p.compare.includes(x.key), colors[x.key] || 'var(--mute)', () => togglePos(x.key)))] : null,
+      !open.length && !sold.length && !watch.length && q ? h('p', { class: 'mute small', style: { padding: '6px 10px' } }, 'Kein Treffer.') : null,
       h('div', { class: 'cmp-foot' },
         p.compare.length ? h('button', { type: 'button', class: 'link small', onclick: () => { p.compare = []; controls(); draw(); } }, 'Auswahl leeren') : h('span', { class: 'mute small' }, `bis zu ${MAX_COMPARE} Werte`),
         h('button', { type: 'button', class: 'btn small', onclick: close }, 'Fertig'))) : null;
@@ -157,32 +160,67 @@ export function chartCard(o) {
     if (!current) return;
     const my = seq;
     const out = {};
+    const ttl = p.range === '1D' ? 60e3 : p.range === '1W' ? 5 * 60e3 : 30 * 60e3;
     await Promise.all(p.compare.map(async (key) => {
-      try { out[key] = await cached(`ov|${key}|${p.range}`, () => api.chartOverlay({ key, range: p.range })); } catch (e) { out[key] = { key, points: [], error: e.message }; }
+      try { out[key] = await cached(`ov|${key}|${p.range}`, () => api.chartOverlay({ key, range: p.range }), ttl); } catch (e) { out[key] = { key, points: [], error: e.message }; }
     }));
     if (my === seq && current) current.overlays = out;
   }
 
-  function eventTip(ev, base, n) {
-    const lines = [`${n}  ${dayLabel(ev.day)} · ${ev.title}`];
-    if (isDepot) lines.push({ text: `Depot ${pct(ev.ret * 100)} (${money(ev.gain, base, { sign: true, decimals: 0 })})`, color: ev.ret >= 0 ? 'var(--up)' : 'var(--down)' });
-    else lines.push({ text: `Kurs ${pct(ev.ret * 100)} an einem Tag`, color: ev.ret >= 0 ? 'var(--up)' : 'var(--down)' });
-    for (const c of (ev.causes || []).slice(0, 3)) if (c.title !== ev.title || c.detail) lines.push(c.title === ev.title ? c.detail : `${c.title}: ${c.detail}`);
-    if (isDepot) for (const c of (ev.contrib || []).slice(0, 3)) lines.push(`${c.name} ${pct(c.ret * 100)} (${money(c.gain, base, { sign: true, decimals: 0 })})`);
-    if (ev.run && ev.run.days > 1) lines.push(`über ${ev.run.days} Tage zusammen ${pct(ev.run.ret * 100)}`);
-    lines.push('Klick für Details und Schlagzeilen');
+  const spanLabel = (a, b) => {
+    const same = a.slice(0, 4) === b.slice(0, 4);
+    return `${dayLabel(a, same ? { day: 'numeric', month: 'short' } : undefined)} bis ${dayLabel(b)}`;
+  };
+  const impactText = (e, base) => (isDepot ? `${pct(e.ret * 100)} · ${money(e.gain, base, { sign: true, decimals: 0 })}` : pct(e.ret * 100));
+
+  function phaseTip(ph) {
+    const base = current.events?.base || o.base;
+    return [ph.title, spanLabel(ph.from, ph.to),
+      { text: `${isDepot ? 'Depot' : 'Kurs'} ${impactText(ph, base)}`, color: ph.ret >= 0 ? 'var(--up)' : 'var(--down)' },
+      Number.isFinite(ph.bench) ? { text: `${current.events.benchName} ${pct(ph.bench * 100)}`, color: 'var(--accent)' } : null,
+      { text: ph.reason, wrap: true }].filter(Boolean);
+  }
+
+  function eventTip(ev, base) {
+    const lines = [ev.title, dayLabel(ev.day)];
+    lines.push({ text: `${isDepot ? 'Depot' : 'Kurs'} ${impactText(ev, base)}`, color: ev.ret >= 0 ? 'var(--up)' : 'var(--down)' });
+    for (const c of (ev.causes || []).slice(0, 2)) lines.push({ text: c.title === ev.title ? c.detail : `${c.title}: ${c.detail}`, wrap: true });
     return lines;
   }
 
-  function tradeTip(m) {
-    const KIND = { new: 'Neu gekauft', buy: 'Nachkauf', sell: 'Teilverkauf', exit: 'Komplett verkauft', mixed: 'Kauf und Verkauf' };
-    const lines = [`${dayLabel(m.day)} · ${KIND[m.kind]}`];
-    for (const x of m.items.slice(0, 6)) {
-      const what = x.type === 'BUY' ? (x.first ? 'Neu' : 'Kauf') : x.last ? 'Verkauf (alles)' : 'Verkauf';
-      lines.push({ text: `${what}: ${x.name} · ${money(Math.abs(x.amount), o.base, { decimals: 0 })}`, color: x.type === 'BUY' ? 'var(--up)' : 'var(--down)' });
-    }
-    if (m.items.length > 6) lines.push(`und ${m.items.length - 6} weitere`);
+  /** One bar of the trade strip: a single day or several close together. */
+  function tradeTip(list) {
+    const items = list.flatMap((m) => m.items.map((x) => ({ ...x, day: m.day })));
+    const buys = items.filter((x) => x.type === 'BUY'), sells = items.filter((x) => x.type === 'SELL');
+    const sum = (a) => a.reduce((n, x) => n + Math.abs(x.amount), 0);
+    const first = list[0].day, last = list[list.length - 1].day;
+    const lines = [first === last ? dayLabel(first) : spanLabel(first, last)];
+    if (buys.length) lines.push({ text: `${buys.length === 1 ? '1 Kauf' : `${buys.length} Käufe`} · ${money(sum(buys), o.base, { decimals: 0 })}`, color: 'var(--up)' });
+    if (sells.length) lines.push({ text: `${sells.length === 1 ? '1 Verkauf' : `${sells.length} Verkäufe`} · ${money(sum(sells), o.base, { decimals: 0 })}`, color: 'var(--down)' });
+    const big = items.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
+    for (const x of big.slice(0, 5)) lines.push(`${x.type === 'BUY' ? (x.first ? 'neu: ' : '+ ') : x.last ? 'ganz verkauft: ' : '− '}${x.name} ${money(Math.abs(x.amount), o.base, { decimals: 0 })}`);
+    if (big.length > 5) lines.push(`und ${big.length - 5} weitere`);
     return lines;
+  }
+
+  /** When a compared security was in the depot, and what its price did in that time. */
+  function heldText(ov) {
+    if (ov.watch) return 'Watchlist';
+    const a = ov.points[0].t, z = ov.points[ov.points.length - 1].t, tol = isHistory() ? DAY : 0;
+    const short = (t) => (p.range === '1D' ? new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
+      : new Date(t).toLocaleDateString('de-DE', p.range === '1W' ? { weekday: 'short', day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: '2-digit' }));
+    const inside = ov.held.filter((x) => x.from <= z + tol && (!x.to || x.to >= a - tol));
+    if (!inside.length) {
+      const before = ov.held.filter((x) => x.to && x.to < a).pop();
+      return before ? `nicht im Depot, verkauft ${new Date(before.to).toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: '2-digit' })}` : 'nicht im Depot';
+    }
+    if (inside.length > 1) return `${inside.length}-mal gehalten`;
+    const { from, to } = inside[0];
+    const late = from > a + tol, gone = to && to < z - tol;
+    if (!late && !gone) return 'durchgehend im Depot';
+    const own = ov.points.filter((x) => x.h);
+    const r = own.length > 1 ? ` (${pct(chain(own[0].v, own[own.length - 1].v))})` : '';
+    return `${late && gone ? `im Depot ${short(from)} bis ${short(to)}` : late ? `im Depot seit ${short(from)}` : `im Depot bis ${short(to)}`}${r}`;
   }
 
   async function loadEvents() {
@@ -239,46 +277,62 @@ export function chartCard(o) {
     /** Heading of a measured range: "9:15 bis 13:40 · 4 Std. 25 Min." */
     const between = (i, j) => (today ? `${when(pts[i].t)} bis ${when(pts[j].t)} Uhr · ${span(pts[j].t - pts[i].t, true)}` : `${when(pts[i].t)} bis ${when(pts[j].t)} · ${span(pts[j].t - pts[i].t, p.range === '1W')}`);
 
-    // key events and own trades (history ranges)
-    const evs = p.events && isHistory() ? (current.events?.events || []) : [];
-    const events = evs.map((ev, k) => ({ t: Date.parse(ev.day + 'T12:00:00Z'), label: String(k + 1), tone: ev.ret >= 0 ? 'up' : 'down', active: k === openEvent, tip: eventTip(ev, current.events?.base || o.base, k + 1) }));
-    const trades = isDepot && p.trades && isHistory() ? (d.trades || []).map((m) => ({ t: Date.parse(m.day + 'T12:00:00Z'), kind: m.kind, tip: tradeTip(m) })) : [];
-    const onEvent = (k) => { openEvent = openEvent === k ? -1 : k; if (k >= 3) showAllEvents = true; draw(); };
+    // market phases, key days and own trades
+    const items = eventItems();
+    const base = current.events?.base || o.base;
+    box.classList.toggle('lanes', isHistory() && p.events);
+    const noon = (day) => Date.parse(day + 'T12:00:00Z');
+    const phaseIdx = [], dayIdx = [];
+    const phases = [], events = [];
+    items.forEach((x, k) => {
+      const label = String(k + 1), tone = x.ret >= 0 ? 'up' : 'down', active = k === openEvent;
+      if (x.phase) { phaseIdx.push(k); phases.push({ from: noon(x.from), to: noon(x.to), label, title: x.title, short: x.short, tone: x.dir > 0 ? 'up' : 'down', active, size: Math.abs(x.bench ?? x.ret), tip: phaseTip(x), note: `${x.title} (${spanLabel(x.from, x.to)})` }); }
+      else { dayIdx.push(k); events.push({ t: noon(x.day), label, tone, active, tip: eventTip(x, base) }); }
+    });
+    const sumOf = (m, type) => m.items.filter((x) => x.type === type).reduce((n, x) => n + Math.abs(x.amount), 0);
+    const trades = isDepot && p.trades ? (d.trades || []).map((m) => ({ ...m, t: m.t ?? noon(m.day), buy: sumOf(m, 'BUY'), sell: sumOf(m, 'SELL') })) : [];
+    const toggle = (k) => { openEvent = openEvent === k ? -1 : k; draw(); };
+    const lanes = { events, phases, trades, tradeTip, onEvent: (k) => toggle(dayIdx[k]), onPhase: (k) => toggle(phaseIdx[k]), onHover: (k) => { for (const el of eventList.querySelectorAll('.ev-row')) el.classList.toggle('hover', k >= 0 && Number(el.dataset.k) === phaseIdx[k]); } };
 
-    fill(toggles, ...(isHistory() ? [
-      h('label', { class: 'check small' }, h('input', { type: 'checkbox', checked: p.events, onchange: (e) => { p.events = e.target.checked; openEvent = -1; draw(); if (p.events) loadEvents(); } }), 'Wichtige Ereignisse'),
-      isDepot ? h('label', { class: 'check small' }, h('input', { type: 'checkbox', checked: p.trades, onchange: (e) => { p.trades = e.target.checked; draw(); } }), 'Käufe und Verkäufe') : null,
-    ] : []));
+    fill(toggles,
+      isHistory() ? h('label', { class: 'check small' }, h('input', { type: 'checkbox', checked: p.events, onchange: (e) => { p.events = e.target.checked; openEvent = -1; draw(); if (p.events) loadEvents(); } }), 'Wichtige Ereignisse') : null,
+      isDepot && d.trades?.length ? h('label', { class: 'check small' }, h('input', { type: 'checkbox', checked: p.trades, onchange: (e) => { p.trades = e.target.checked; draw(); } }), 'Käufe und Verkäufe') : null);
 
-    if (d.kind === 'history' && p.mode === 'return') {
+    const sessionText = (s, isPrice) => ` · heute noch kein Handel, zuletzt ${dayLabel(s.day, { weekday: 'short', day: 'numeric', month: 'short' })}: ${isPrice ? '' : money(s.abs, cur, { sign: true }) + ' · '}${pct(s.pct)}`;
+    if (isDepot && p.mode === 'return' && pts.some((x) => Number.isFinite(x.r))) {
       const last = pts[pts.length - 1];
       const comparing = p.compare.length > 0;
       change.textContent = pct(last.r);
       change.className = 'chg ' + cls(last.r);
       const hasB = p.bench && pts.some((x) => Number.isFinite(x.b));
       sub.textContent = hasB ? `${d.benchName}: ${pct([...pts].reverse().find((x) => Number.isFinite(x.b)).b)}` : '';
+      if (d.session) sub.textContent = (sub.textContent + sessionText(d.session, true)).replace(/^ · /, '');
       const depotColor = comparing ? 'var(--ink)' : last.r >= 0 ? 'var(--up)' : 'var(--down)';
       const colors = colorsFor(d.compare || []);
       const ovs = p.compare.map((k) => current.overlays?.[k]).filter((x) => x && x.points?.length > 1);
+      const failed = p.compare.filter((k) => current.overlays?.[k] && !(current.overlays[k].points?.length > 1)).map((k) => (d.compare || []).find((x) => x.key === k)?.name).filter(Boolean);
       const series = [
         { points: pts.map((x) => ({ t: x.t, v: x.r })), color: depotColor, area: !comparing, width: comparing ? 2.4 : 2, label: comparing ? 'Depot' : '' },
         ...(hasB ? [{ points: pts.map((x) => ({ t: x.t, v: x.b })), color: 'var(--accent)', width: 1.6, dash: '5 4' }] : []),
         ...ovs.map((ov) => ({ points: ov.points, color: colors[ov.key], width: 1.8, label: ov.name })),
       ];
-      // value of a compared line at a time (only inside its own period)
-      const at = (ov, t) => {
+      // point of a compared line at a time (only while it has prices)
+      const tol = isHistory() ? DAY : 2 * 3600e3;
+      const near = (ov, t) => {
         const q = ov.points;
-        if (t < q[0].t - 864e5 || t > q[q.length - 1].t + 864e5) return undefined;
+        if (t < q[0].t - tol || t > q[q.length - 1].t + tol) return undefined;
         let a = 0, b = q.length - 1;
         while (b - a > 1) { const m = (a + b) >> 1; if (q[m].t <= t) a = m; else b = m; }
-        return Math.abs(q[a].t - t) <= Math.abs(q[b].t - t) ? q[a].v : q[b].v;
+        return Math.abs(q[a].t - t) <= Math.abs(q[b].t - t) ? q[a] : q[b];
       };
+      const held = ovs.some((ov) => !ov.watch && ov.points.some((x) => x.h) && ov.points.some((x) => !x.h));
       fill(legend,
-        h('span', null, h('i', { style: { background: depotColor } }), 'Dein Depot (zeitgewichtet)'),
+        h('span', null, h('i', { style: { background: depotColor } }), 'Dein Depot', comparing ? ` ${pct(last.r)}` : ' (zeitgewichtet)'),
         hasB ? h('span', null, h('i', { class: 'dash', style: { background: 'var(--accent)' } }), d.benchName) : null,
-        ...ovs.map((ov) => h('span', null, h('i', { style: { background: colors[ov.key] } }), `${ov.name} ${ov.sinceBuy ? `seit Kauf ${dayLabel(ov.start, { day: 'numeric', month: 'short', year: '2-digit' })}` : `seit ${dayLabel(ov.start, { day: 'numeric', month: 'short', year: '2-digit' })}`}`)));
+        ...ovs.map((ov) => h('span', null, h('i', { style: { background: colors[ov.key] } }), `${ov.name} ${pct(ov.points[ov.points.length - 1].v)}`, h('span', { class: 'held' }, heldText(ov)))),
+        held ? h('span', { class: 'held-key' }, h('i', { class: 'thick' }), 'im Depot', h('i', { class: 'thin' }), 'nicht im Depot') : null);
       chart.set({
-        series, events, trades, onEvent, measureKey,
+        series, ...lanes, measureKey, domain,
         measure: (i, j) => {
           const r = chain(pts[i].r, pts[j].r);
           const y = perYear(r, pts[j].t - pts[i].t);
@@ -286,49 +340,49 @@ export function chartCard(o) {
           return { tone: r >= 0 ? 'up' : 'down', lines: [pct(r),
             { text: `Depot${y === undefined ? '' : `, ${pct(y, { decimals: 1 })} pro Jahr`}`, color: depotColor },
             ...(b === undefined ? [] : [{ text: `${d.benchName} ${pct(b)}`, color: 'var(--accent)' }]),
-            ...ovs.map((ov) => { const a = at(ov, pts[i].t), z = at(ov, pts[j].t); return a === undefined || z === undefined ? null : { text: `${ov.name} ${pct(chain(a, z))}`, color: colors[ov.key] }; }).filter(Boolean),
+            ...ovs.map((ov) => { const a = near(ov, pts[i].t), z = near(ov, pts[j].t); return !a || !z ? null : { text: `${ov.name} ${pct(chain(a.v, z.v))}`, color: colors[ov.key] }; }).filter(Boolean),
             between(i, j)] };
         },
         baseline: 0,
-        yFmt: (v) => pct(v, { decimals: v && Math.abs(v) < 10 ? 1 : 0 }),
+        yFmt: (v) => pct(v, { decimals: v && Math.abs(v) < 10 ? (isHistory() ? 1 : 2) : 0 }),
         xFmt,
         tip: (i, x) => [when(x.t),
           { text: `Depot ${pct(pts[i].r)}`, color: depotColor },
           ...(hasB && Number.isFinite(pts[i].b) ? [{ text: `${d.benchName} ${pct(pts[i].b)}`, color: 'var(--accent)' }] : []),
-          ...ovs.map((ov) => { const v = at(ov, x.t); return v === undefined ? null : { text: `${ov.name} ${pct(v)}`, color: colors[ov.key] }; }).filter(Boolean)],
+          ...ovs.map((ov) => { const q = near(ov, x.t); return !q ? null : { text: `${ov.name} ${pct(q.v)}${q.h === 0 ? ' · nicht im Depot' : ''}`, color: colors[ov.key] }; }).filter(Boolean)],
       });
-      note.textContent = comparing
-        ? 'Depot zeitgewichtet. Einzelwerte als Kursentwicklung in Euro ab dem ersten Kauf (oder ab Beginn des Zeitraums), ohne Dividenden.'
-        : (d.note || '');
+      note.textContent = [comparing
+        ? 'Depot zeitgewichtet, also ohne den Einfluss von Ein- und Auszahlungen. Einzelwerte als reine Kursentwicklung in Euro über den ganzen Zeitraum, ohne Dividenden. Kräftige Linie: der Wert lag in dieser Zeit in deinem Depot, dünne Linie: nicht.'
+        : isHistory() ? d.note || '' : 'Zeitgewichtet: Käufe und Verkäufe im Zeitraum zählen nicht als Gewinn oder Verlust.',
+      failed.length ? `Keine Kurse für diesen Zeitraum: ${failed.join(', ')}.` : ''].filter(Boolean).join(' ');
     } else {
-      const first = d.baseline ?? pts[0].v;
       const last = pts[pts.length - 1].v;
       const isHist = d.kind === 'history';
-      // in the history, new money is not a gain: subtract what was paid in
-      const gainAt = (i) => (isHist ? pts[i].v - first - (pts[i].n || 0) : pts[i].v - first);
+      const flows = isHist || pts.some((x) => x.n); // money paid in or out during the period
+      const first = d.baseline ?? pts[0].v;
+      // new money is not a gain: subtract what was paid in
+      const gainAt = (i) => pts[i].v - first - (flows ? pts[i].n || 0 : 0);
       // percent on the money actually at work (Modified Dietz): start value plus each deposit,
       // weighted by how long it was invested. Same sign as the gain in euro.
-      const relAt = (i) => (isHist ? dietz(pts, 0, i).pct : first ? (pts[i].v / first - 1) * 100 : 0);
+      const relAt = (i) => (flows ? dietz(pts, 0, i).pct : first ? (pts[i].v / first - 1) * 100 : 0);
       const diff = gainAt(pts.length - 1);
       const rel = relAt(pts.length - 1);
       const isPrice = d.kind === 'price';
       change.textContent = isPrice ? `${pct(rel)}` : `${money(diff, cur, { sign: true })} · ${pct(rel)}`;
       change.className = 'chg ' + cls(diff);
       sub.textContent = isPrice ? `Kurs ${price(last, cur)}` : `Wert ${money(last, cur)}`;
-      if (d.session) {
-        const s = d.session;
-        sub.textContent += ` · heute noch kein Handel, zuletzt ${dayLabel(s.day, { weekday: 'short', day: 'numeric', month: 'short' })}: ${isPrice ? '' : money(s.abs, cur, { sign: true }) + ' · '}${pct(s.pct)}`;
-      }
+      if (d.session) sub.textContent += sessionText(d.session, isPrice);
       const color = diff >= 0 ? 'var(--up)' : 'var(--down)';
       const series = [{ points: pts.map((x) => ({ t: x.t, v: x.v })), color, area: true }];
+      legend.replaceChildren();
       if (isHist) {
         series.push({ points: pts.map((x) => ({ t: x.t, v: x.inv })), color: 'var(--mute)', width: 1.4, dash: '3 4' });
-        legend.replaceChildren(h('span', null, h('i', { style: { background: color } }), 'Depotwert'), h('span', null, h('i', { class: 'dash', style: { background: 'var(--mute)' } }), 'Einstand'));
+        legend.replaceChildren(h('span', null, h('i', { style: { background: color } }), 'Depotwert'), h('span', null, h('i', { class: 'dash', style: { color: 'var(--mute)' } }), 'Einstand'));
       }
       chart.set({
-        series, events, trades, onEvent, measureKey, domain,
+        series, ...lanes, measureKey, domain,
         measure: (i, j) => {
-          const m = isHist ? dietz(pts, i, j) : { gain: pts[j].v - pts[i].v, flow: 0, pct: pts[i].v ? (pts[j].v / pts[i].v - 1) * 100 : 0 };
+          const m = flows ? dietz(pts, i, j) : { gain: pts[j].v - pts[i].v, flow: 0, pct: pts[i].v ? (pts[j].v / pts[i].v - 1) * 100 : 0 };
           const y = isPrice ? perYear(m.pct, pts[j].t - pts[i].t) : undefined;
           return { tone: m.gain >= 0 ? 'up' : 'down', lines: [
             `${pct(m.pct)} · ${isPrice ? (m.gain >= 0 ? '+' : '−') + price(Math.abs(m.gain), cur) : money(m.gain, cur, { sign: true })}`,
@@ -337,72 +391,95 @@ export function chartCard(o) {
             ...(y === undefined ? [] : [`${pct(y, { decimals: 1 })} pro Jahr`]),
             between(i, j)] };
         },
-        baseline: isHist ? undefined : first,
+        baseline: flows ? undefined : first,
         markers: d.markers || [],
         yFmt: (v) => isPrice ? price(v, cur) : money(v, cur, { decimals: 0 }),
         xFmt,
         tip: (i, x) => [when(x.t), isPrice ? price(x.v, cur) : money(x.v, cur),
-          isHist ? `Gewinn ${money(gainAt(i), cur, { sign: true })} · ${pct(relAt(i))} aufs eingesetzte Geld` : `${pct(relAt(i))} ${today ? 'seit 0 Uhr' : 'im Zeitraum'}`,
-          ...(isHist && pts[i].n >= 1 ? [`neu investiert ${money(pts[i].n, cur)}`] : isHist && pts[i].n <= -1 ? [`mehr verkauft als gekauft ${money(-pts[i].n, cur)}`] : []),
+          flows ? `Gewinn ${money(gainAt(i), cur, { sign: true })} · ${pct(relAt(i))} aufs eingesetzte Geld` : `${pct(relAt(i))} ${today ? 'seit 0 Uhr' : 'im Zeitraum'}`,
+          ...(flows && pts[i].n >= 1 ? [`neu investiert ${money(pts[i].n, cur)}`] : flows && pts[i].n <= -1 ? [`mehr verkauft als gekauft ${money(-pts[i].n, cur)}`] : []),
           ...(isHist && Number.isFinite(pts[i].inv) ? [`Einstand ${money(pts[i].inv, cur)}`] : [])],
       });
       note.textContent = [isHist ? 'Gewinn ohne neu investiertes Geld, Prozent bezogen auf das eingesetzte Geld. Die zeitgewichtete Rendite und den Vergleich mit Einzelwerten gibt es unter „Rendite“.' : d.note, d.unpriced?.length ? `Ohne Kursdaten, zum Einstand bewertet: ${d.unpriced.join(', ')}.` : ''].filter(Boolean).join(' ');
     }
-    note.textContent = [note.textContent, 'Im Chart mit gedrückter Maustaste von einem Punkt zum anderen ziehen zeigt die Entwicklung dazwischen. Ein Klick entfernt die Messung.'].filter(Boolean).join(' ');
-    renderEventList(evs);
+    note.textContent = [note.textContent,
+      trades.length ? 'Die Striche über dem Chart sind deine Trades: Käufe nach oben, Verkäufe nach unten, je höher, desto größer. Liegen mehrere dicht beieinander, teilen sie sich einen Strich.' : '',
+      isHistory() && p.events ? 'Markierte Zeitspannen sind große Marktbewegungen mit bekanntem Grund. Tage ohne klaren Grund werden nicht markiert.' : '',
+      'Im Chart mit gedrückter Maustaste von einem Punkt zum anderen ziehen zeigt die Entwicklung dazwischen. Ein Klick entfernt die Messung.'].filter(Boolean).join(' ');
+    renderEventList(items, phaseIdx);
   }
 
-  function renderEventList(evs) {
-    if (!evs.length) { eventList.replaceChildren(); return; }
-    const base = current.events?.base || o.base;
-    const LIMIT = 3;
-    const visible = showAllEvents || evs.length <= LIMIT + 1 ? evs : evs.slice(0, LIMIT);
-    eventList.replaceChildren(
-      h('h3', null, `Wichtige Ereignisse im Zeitraum (${evs.length})`),
-      ...visible.map((ev) => { const k = evs.indexOf(ev);
+  /** Phases and key days in one list, in order of time. */
+  function eventItems() {
+    if (!p.events || !isHistory() || !current?.events) return [];
+    const { phases = [], events = [] } = current.events;
+    return [...phases.map((x) => ({ ...x, phase: true })), ...events].sort((a, b) => (a.from || a.day).localeCompare(b.from || b.day));
+  }
+
+  /** One line for a key day: the detail of the cause it is named after, else who moved the depot. */
+  function dayReason(x) {
+    const c = (x.causes || []).find((y) => y.title === x.title) || (x.causes || []).find((y) => y.kind !== 'market');
+    if (c) return c.detail.charAt(0).toUpperCase() + c.detail.slice(1);
+    const top = isDepot ? x.contrib?.[0] : null;
+    if (top && top.share > 0.2) return `${top.name} machte ${pct(Math.min(top.share, 1) * 100, { sign: false, decimals: 0 })} der Bewegung aus. Den Grund zeigen am ehesten die Schlagzeilen.`;
+    return x.contrib?.length > 1 && isDepot ? x.contrib.slice(0, 2).map((y) => `${y.name} ${pct(y.ret * 100)}`).join(' · ') : 'Den Grund zeigen am ehesten die Schlagzeilen vom Tag.';
+  }
+
+  function renderEventList(items, phaseIdx) {
+    if (!isHistory() || !p.events || !current.events) { eventList.replaceChildren(); return; }
+    if (!items.length) { fill(eventList, h('p', { class: 'mute small', style: { margin: '12px 0 0' } }, 'In diesem Zeitraum gab es keine außergewöhnliche Bewegung mit einem klaren Grund.')); return; }
+    const base = current.events.base || o.base;
+    const LIMIT = 5;
+    const visible = showAllEvents || items.length <= LIMIT + 1 || openEvent >= LIMIT ? items : items.slice(0, LIMIT);
+    fill(eventList,
+      h('h3', null, 'Was den Chart bewegt hat'),
+      ...visible.map((x) => {
+        const k = items.indexOf(x);
         const open = k === openEvent;
-        const row = h('div', { class: 'ev-row' + (open ? ' open' : '') },
+        const mark = x.phase ? phaseIdx.indexOf(k) : -1;
+        const why = x.phase ? x.reason : dayReason(x);
+        return h('div', { class: 'ev-row' + (open ? ' open' : ''), 'data-k': k, onpointerenter: () => { if (mark >= 0) chart.mark(mark); }, onpointerleave: () => chart.mark(-1) },
           h('button', { type: 'button', class: 'ev-head', 'aria-expanded': String(open), onclick: () => { openEvent = open ? -1 : k; draw(); } },
-            h('span', { class: 'ev-num ' + (ev.ret >= 0 ? 'up' : 'down') }, String(k + 1)),
-            h('span', { class: 'ev-date mute small' }, dayLabel(ev.day)),
-            h('span', { class: 'ev-title' }, h('b', null, ev.title),
-              isDepot && ev.contrib?.length ? h('span', { class: 'mute small' }, ev.contrib.slice(0, 2).map((c) => `${c.name} ${pct(c.ret * 100)}`).join(' · ')) : null),
-            h('span', { class: 'ev-impact ' + cls(ev.ret) }, isDepot ? `${pct(ev.ret * 100)} · ${money(ev.gain, base, { sign: true, decimals: 0 })}` : pct(ev.ret * 100))),
-          open ? eventDetail(ev, base) : null);
-        return row;
+            h('span', { class: `ev-num ${x.phase ? 'span ' : ''}${(x.phase ? x.dir : x.ret) >= 0 ? 'up' : 'down'}` }, String(k + 1)),
+            h('span', { class: 'ev-title' }, h('b', null, x.title), h('span', { class: 'ev-date mute small' }, x.phase ? spanLabel(x.from, x.to) : dayLabel(x.day)), why ? h('span', { class: 'ev-why small' }, why) : null),
+            h('span', { class: 'ev-impact' }, h('b', { class: cls(x.ret) }, impactText(x, base)), Number.isFinite(x.bench) ? h('span', { class: 'mute small' }, `${current.events.benchName} ${pct(x.bench * 100)}`) : null)),
+          open ? eventDetail(x, base) : null);
       }),
-      evs.length > visible.length || showAllEvents && evs.length > LIMIT + 1
-        ? h('button', { type: 'button', class: 'link small ev-more', onclick: () => { showAllEvents = !showAllEvents; draw(); } }, showAllEvents ? 'Weniger anzeigen' : `Alle ${evs.length} Ereignisse anzeigen`)
+      items.length > visible.length || (showAllEvents && items.length > LIMIT + 1)
+        ? h('button', { type: 'button', class: 'link small ev-more', onclick: () => { showAllEvents = !showAllEvents; draw(); } }, showAllEvents ? 'Weniger anzeigen' : `Alle ${items.length} anzeigen`)
         : null);
   }
 
   function eventDetail(ev, base) {
     const news = h('div', { class: 'ev-news' });
-    const keys = isDepot ? (ev.contrib || []).slice(0, 2).map((c) => c.key) : [o.key];
-    const move = isDepot ? (ev.contrib || []).slice(0, 2).map((c) => `${c.name} ${pct(c.ret * 100)}`).join(', ') : pct(ev.ret * 100);
+    const keys = ev.phase ? [] : isDepot ? (ev.contrib || []).slice(0, 2).map((c) => c.key) : [o.key];
+    const move = ev.phase ? `${current.events.benchName} ${pct((ev.bench ?? ev.ret) * 100)}` : isDepot ? (ev.contrib || []).slice(0, 2).map((c) => `${c.name} ${pct(c.ret * 100)}`).join(', ') : pct(ev.ret * 100);
+    const q = ev.phase ? { from: ev.from, to: ev.to, keys, move } : { day: ev.day, keys, move };
     const loadNews = async (btn) => {
       btn.disabled = true; btn.textContent = 'Lädt …';
       try {
-        const r = await cached(`news|${ev.day}|${keys.join(',')}`, () => api.eventHeadlines({ day: ev.day, keys, move }), 6 * 3600e3);
+        const r = await cached(`news|${ev.day || ev.from + ev.to}|${keys.join(',')}`, () => api.eventHeadlines(q), 6 * 3600e3);
         btn.parentElement?.remove();
         fill(news,
           r.summary ? h('p', { class: 'ev-summary' }, h('b', null, 'Einordnung von Claude: '), r.summary) : null,
           r.headlines?.length
             ? h('ul', null, r.headlines.map((x) => h('li', null, link(x.url, x.title), x.source ? h('span', { class: 'mute small' }, ` · ${x.source}`) : null)))
-            : h('p', { class: 'mute small' }, 'Keine Schlagzeilen zu diesem Tag gefunden.'));
+            : h('p', { class: 'mute small' }, 'Keine Schlagzeilen aus dieser Zeit gefunden.'));
       } catch (e) {
         btn.disabled = false; btn.textContent = 'Erneut versuchen';
         news.replaceChildren(h('p', { class: 'mute small' }, 'Schlagzeilen konnten nicht geladen werden: ' + (e.message || e)));
       }
     };
+    const TAG = { earnings: 'Quartalszahlen', macro: 'Makro', market: 'Gesamtmarkt', phase: 'Marktphase' };
     return h('div', { class: 'ev-detail' },
-      h('ul', { class: 'ev-causes' },
-        (ev.causes || []).map((c) => h('li', null, h('span', { class: 'tag' }, { earnings: 'Quartalszahlen', macro: 'Makro', market: 'Gesamtmarkt' }[c.kind] || ''), ' ', c.kind === 'earnings' ? c.detail : `${c.title}: ${c.detail}`)),
-        ev.run && ev.run.days > 1 ? h('li', null, h('span', { class: 'tag' }, 'Mehrere Tage'), ` ${dayLabel(ev.run.from)} bis ${dayLabel(ev.run.to)}: ${pct(ev.run.ret * 100)}${isDepot ? ` (${money(ev.run.gain, base, { sign: true, decimals: 0 })})` : ''}`) : null),
+      ev.causes?.length || ev.days?.length || ev.run?.days > 1 ? h('ul', { class: 'ev-causes' },
+        (ev.causes || []).map((c) => h('li', null, h('span', { class: 'tag' }, TAG[c.kind] || ''), ' ', c.kind === 'earnings' ? c.detail : `${c.title}: ${c.detail}`)),
+        ev.days?.length ? h('li', null, h('span', { class: 'tag' }, 'Stärkste Tage'), ' ', ev.days.map((x) => `${dayLabel(x.day, { day: 'numeric', month: 'short' })} ${pct(x.ret * 100)}${x.macro ? ` (${x.macro})` : ''}`).join(' · ')) : null,
+        ev.run && ev.run.days > 1 ? h('li', null, h('span', { class: 'tag' }, 'Mehrere Tage'), ` ${spanLabel(ev.run.from, ev.run.to)}: ${pct(ev.run.ret * 100)}${isDepot ? ` (${money(ev.run.gain, base, { sign: true, decimals: 0 })})` : ''}`) : null) : null,
       isDepot && ev.contrib?.length ? h('table', { class: 'ev-contrib small' },
-        h('thead', null, h('tr', null, h('th', null, 'Was bewegt hat'), h('th', { class: 'r' }, 'Kurs am Tag'), h('th', { class: 'r' }, 'Wirkung aufs Depot'), h('th', { class: 'r' }, 'Anteil'))),
+        h('thead', null, h('tr', null, h('th', null, 'Was dein Depot bewegt hat'), h('th', { class: 'r' }, ev.phase ? 'Kurs in der Zeit' : 'Kurs am Tag'), h('th', { class: 'r' }, 'Wirkung aufs Depot'), h('th', { class: 'r' }, 'Anteil'))),
         h('tbody', null, ev.contrib.map((c) => h('tr', null, h('td', null, c.name), h('td', { class: 'r ' + cls(c.ret) }, pct(c.ret * 100)), h('td', { class: 'r ' + cls(c.gain) }, money(c.gain, base, { sign: true, decimals: 0 })), h('td', { class: 'r mute' }, pct(c.share * 100, { sign: false, decimals: 0 })))))) : null,
-      h('div', { class: 'ev-load' }, h('button', { type: 'button', class: 'btn small', onclick: (e) => loadNews(e.currentTarget) }, 'Schlagzeilen vom Tag laden'), h('span', { class: 'mute small' }, ' Sucht bei Google News nach den Werten, die am meisten bewegt haben.')),
+      h('div', { class: 'ev-load' }, h('button', { type: 'button', class: 'btn small', onclick: (e) => loadNews(e.currentTarget) }, ev.phase ? 'Schlagzeilen aus dieser Zeit laden' : 'Schlagzeilen vom Tag laden'), h('span', { class: 'mute small' }, ' Sucht bei Google News.')),
       news);
   }
 
