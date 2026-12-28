@@ -15,17 +15,25 @@ const fake = require('../src/demo/fake-services');
 const { makeTranches } = require('../src/core/tranches');
 const { QUESTIONS, PROFILES } = require('../src/core/targets');
 const { CLASSES } = require('../src/core/risk');
+const { figureMeta } = require('../src/core/quality');
 
 const PORT = Number(process.env.PORT) || 5173;
 const ROOT = path.join(__dirname, '..', 'src', 'renderer');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'depotwatch-demo-'));
 const clients = new Set();
-// keys for the optional data providers live in memory in the demo
-const demoSecrets = { keys: {}, getApiKey: () => null, available: () => false, getKey(id) { return this.keys[id] || null; }, async setKey(id, k) { if (!/^[A-Za-z0-9._-]{8,128}$/.test(String(k || '').trim())) throw new Error('Das sieht nicht wie ein API-Key aus.'); this.keys[id] = String(k).trim(); return { persisted: false }; }, clearKey(id) { delete this.keys[id]; } };
+// Invented keys, so the demo shows the whole app: nothing here talks to EODHD or Claude.
+// `npm run demo -- --ohne-keys` shows it without them.
+const noKeys = process.argv.includes('--ohne-keys');
+const demoSecrets = { keys: noKeys ? {} : { eodhd: 'demo-key-123456' }, claude: noKeys ? null : 'demo', getApiKey() { return this.claude; }, available: () => false, getKey(id) { return this.keys[id] || null; }, async setKey(id, k) { if (!/^[A-Za-z0-9._-]{8,128}$/.test(String(k || '').trim())) throw new Error('Das sieht nicht wie ein API-Key aus.'); this.keys[id] = String(k).trim(); return { persisted: false }; }, clearKey(id) { delete this.keys[id]; } };
 const engine = new Engine({ store: new Store(dir), services: fake, secrets: demoSecrets, notify: (t, b) => console.log(`[Mitteilung] ${t}: ${b}`) });
 
 engine.on('change', () => {
   const data = `event: state\ndata: ${JSON.stringify(engine.snapshot())}\n\n`;
+  for (const res of clients) res.write(data);
+});
+
+engine.on('live', (patch) => {
+  const data = `event: live\ndata: ${JSON.stringify(patch)}\n\n`;
   for (const res of clients) res.write(data);
 });
 
@@ -58,8 +66,8 @@ const API = {
   watchUpdate: (id, p) => engine.watchUpdate(id, p || {}),
   watchRemove: (id) => engine.watchRemove(id),
   setSettings: (p) => engine.setSettings(p || {}),
-  setApiKey: unsupported,
-  clearApiKey: () => true,
+  setApiKey: (k) => { if (!/^sk-ant-/.test(String(k || ''))) throw new Error('Das sieht nicht wie ein Anthropic-API-Key aus (beginnt mit „sk-ant-“).'); demoSecrets.claude = 'demo'; engine.changed(); return { persisted: false }; },
+  clearApiKey: () => { demoSecrets.claude = null; engine.changed(); return true; },
   setProviderKey: (id, k) => engine.setProviderKey(String(id || ''), k),
   clearProviderKey: (id) => engine.clearProviderKey(String(id || '')),
   setProviderConfig: (id, p) => engine.setProviderConfig(String(id || ''), p || {}),
@@ -77,13 +85,13 @@ const API = {
   openExternal: () => true,
   showDataFolder: () => true,
   appInfo: () => ({ version: require('../package.json').version, electron: 'Demo', platform: 'demo', dataDir: dir, keychain: false, downloads: '~/Downloads' }),
-  meta: () => ({ questions: QUESTIONS, profiles: PROFILES, classes: CLASSES }),
+  meta: () => ({ questions: QUESTIONS, profiles: PROFILES, classes: CLASSES, figures: figureMeta() }),
   refreshEarnings: () => engine.refreshEarnings({ force: true }),
   setEarningsDate: (sym, day) => engine.setEarningsDate(String(sym || ''), day || null),
   earningsReaction: (k) => engine.earningsReaction(k),
   fundamentals: (k, o) => engine.fundamentals(String(k || ''), o || {}),
   earningsDigest: (k) => engine.earningsDigest(String(k || '')),
-  earningsSummary: async (k) => { const orig = engine.secrets; engine.secrets = Object.assign(Object.create(orig), { getApiKey: () => 'demo' }); try { return await engine.earningsSummary(String(k || '')); } finally { engine.secrets = orig; } },
+  earningsSummary: (k) => engine.earningsSummary(String(k || '')),
   setRiskClass: (k, c) => engine.setRiskClass(k, c),
   computeRisk: () => engine.computeRisk({ force: true }),
   profileFor: (a) => engine.profileFor(a || {}),
@@ -105,9 +113,38 @@ const API = {
   reportData: (y) => engine.reportData(y),
   exportReport: unsupported,
   reportReady: () => true,
-  // the demo has no key: answer with the canned example of the fake services
-  devilsAdvocate: async (k) => { const orig = engine.secrets; engine.secrets = Object.assign(Object.create(orig), { getApiKey: () => 'demo' }); try { return await engine.devilsAdvocate(k); } finally { engine.secrets = orig; } },
+  devilsAdvocate: (k) => engine.devilsAdvocate(k),
   testConnections: () => engine.testConnections(),
+  // companies, Claude, ideas, macro
+  company: (id, o) => engine.company(String(id || ''), o || {}),
+  companyLook: (o) => engine.companyLook(o || {}),
+  companyTable: () => engine.companyTable(),
+  companyLoadAll: (o) => engine.companyLoadAll(o || {}),
+  companyExtras: (id, o) => engine.companyExtras(String(id || ''), { force: Boolean(o?.force) }),
+  companyAssume: (id, p) => engine.companyAssume(String(id || ''), p || {}),
+  companyAnalyse: (id, o) => engine.companyAnalyse(String(id || ''), o || {}),
+  companyAsk: (id, q, o) => engine.companyAsk(String(id || ''), q, o || {}),
+  companyCompare: (ids, o) => engine.companyCompare(ids, o || {}),
+  analysisById: (id, a) => engine.analysisById(String(id || ''), a),
+  deleteAnalysis: (id, a) => engine.deleteAnalysis(String(id || ''), a),
+  deleteQuestion: (id, at) => engine.deleteQuestion(String(id || ''), at),
+  setCriteria: (l) => engine.setCriteria(l),
+  lookThrough: () => engine.lookThrough(),
+  journalFacts: (id) => engine.journalFacts(String(id || '')),
+  journalWrite: (id, o) => engine.journalWrite(String(id || ''), o || {}),
+  journalCompare: (id) => engine.journalCompare(String(id || '')),
+  updateJournal: (id, p) => engine.updateJournal(String(id || ''), p || {}),
+  depotCheck: (o) => engine.depotCheck(o || {}),
+  claudeJobs: () => engine.claudeJobs(),
+  claudeCancel: (id) => engine.claudeCancel(id),
+  claudeOptions: () => engine.claudeOptions(),
+  candles: (o) => engine.candles({ symbol: String(o?.symbol || ''), interval: o?.interval }),
+  ideasInfo: () => engine.ideasInfo(),
+  ideasSearch: (q) => engine.ideasSearch(q || {}),
+  macro: (o) => engine.macro(o || {}),
+  macroBrief: (o) => engine.macroBrief(o || {}),
+  checkEodhd: () => engine.checkEodhd(),
+  liveInfo: () => engine.liveInfo(),
 };
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml' };
@@ -147,6 +184,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 (async () => {
+  if (engine.hasEodhd()) await engine.eodPlan();
   if (!process.argv.includes('--empty')) {
     engine.importText('beispiel.csv', fs.readFileSync(path.join(__dirname, '..', 'test', 'fixtures', 'traderepublic-sample.csv'), 'utf8'));
     await engine.resolveSymbols();
@@ -165,7 +203,21 @@ const server = http.createServer(async (req, res) => {
     await engine.portfolioHistory().catch(() => null);
     await engine.computeRisk({ force: true });
     await engine.chart({ key: 'portfolio', range: '1Y' });
+    if (!process.argv.includes('--schnell')) {
+      await engine.companyLoadAll();
+      await engine.companyTable();
+      if (!noKeys) {
+        process.env.NODE_TEST_CONTEXT = 'demo'; // the canned answers come without waiting while the example is built
+        await engine.companyAnalyse('US67066G1040').catch((e) => console.log(e.message));
+        delete process.env.NODE_TEST_CONTEXT;
+      }
+      // an older entry with the figures of that day, so "damals und heute" has something to show
+      const old = engine.journal.find((j) => j.key === 'US67066G1040');
+      const now = engine.figuresNow('US67066G1040');
+      if (old && now) { const m = now.m || now; old.figures = JSON.parse(JSON.stringify(now)); const t = old.figures.m || old.figures; for (const [k, f] of Object.entries({ price: 0.86, revenue: 0.62, fcf: 0.58, pe: 1.18, peForward: 1.1, revenueGrowth: 1.35, grossMargin: 0.985, operatingMargin: 0.96, fcfYield: 0.8, rank: 1.2 })) if (Number.isFinite(t[k])) t[k] = Math.round(t[k] * f * 100) / 100; void m; engine.save('journal'); }
+    }
   }
+  engine.liveSync();
   await engine.checkUpdate().catch(() => {});
   server.listen(PORT, () => console.log(`Depotwatch-Demo: http://localhost:${PORT}  (erfundene Kurse, Daten in ${dir})`));
 })();
