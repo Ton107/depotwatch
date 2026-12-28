@@ -1,0 +1,42 @@
+name: Release retry
+
+# GitHub sometimes has no free Mac and gives up on that build after 15 minutes. Then the release gets no
+# files at all, because "upload" waits for all three systems. This starts the missing part again, up to
+# three times. A build that really failed, or one that somebody stopped, is left alone.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  actions: write
+
+concurrency:
+  group: release-retry-${{ github.event.workflow_run.id }}
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Start builds again that never got a machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions/runs/$RUN"
+          while true; do
+            read -r status result attempt < <(gh api "$api" --jq '"\(.status) \(.conclusion) \(.run_attempt)"') || { sleep "${PAUSE:-60}"; continue; }
+            if [ "$status" != completed ]; then sleep "${PAUSE:-60}"; continue; fi
+            if [ "$result" = success ]; then echo "All builds are done."; exit 0; fi
+            if [ "$attempt" -ge 4 ]; then echo "::error::Still no machine after $attempt attempts. Actions → Release → Re-run failed jobs"; exit 1; fi
+            # seconds the longest cancelled build waited without ever getting a machine, and builds with real errors
+            read -r waited broken < <(gh api "$api/attempts/$attempt/jobs" --jq '
+              "\([.jobs[] | select(.conclusion == "cancelled" and (.runner_id // 0) == 0 and (.steps | length) == 0)
+                  | (.completed_at | fromdate) - (.created_at | fromdate)] | max // 0) \([.jobs[] | select(.conclusion == "failure")] | length)"') || { sleep "${PAUSE:-60}"; continue; }
+            if [ "$broken" -gt 0 ] || [ "$waited" -lt 840 ]; then echo "Not a missing machine (errors: $broken, waited: $waited s). Nothing to do."; exit 0; fi
+            echo "Attempt $attempt: no machine for $waited s, starting again."
+            gh api -X POST "$api/rerun-failed-jobs"
+            sleep "${PAUSE:-60}"
+          done
