@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.8.0 – 2026-12-28
+
+Depotwatch geht jetzt bis in die Bilanz. Grundlage sind zwei eigene Keys, die du unter *Einstellungen* einträgst: EODHD für die Zahlen, Claude für die Einordnung.
+
+### Neu
+
+- **Unternehmensseite für jede Aktie**, ob im Depot, auf der Watchlist oder nur nachgeschlagen. Fünf Teile:
+  - *Überblick:* Fazit in Sätzen, Fundamental-Check mit festen Schwellen (ein Klick zeigt jede Regel, ihren Grund und die Grenze), deine eigenen Kriterien, F-Score.
+  - *Zahlen:* Umsatz, Margen, Gewinn, Cashflow, Kapitalrendite, Schulden, Aktienzahl, Vorräte und Forderungen als Jahre, Quartale oder rollende zwölf Monate, als Diagramme oder Tabelle. Dazu Umsatz nach Sparten und Regionen (USA), Schätzungen der Analysten und Ergebnis gegen Erwartung.
+  - *Bewertung:* KGV, EV/Umsatz, EV/EBITDA, KBV und Cashflow-Rendite über zehn Jahre, jeweils nur mit Zahlen, die damals schon veröffentlicht waren. Preisspannen aus mehreren Blickwinkeln, das Wachstum, das im Kurs steckt, und Szenarien für fünf Jahre, deren Annahmen du änderst.
+  - *Nachrichten & Insider:* Artikel, Ton der Nachrichten, Käufe und Verkäufe der Führung und von US-Abgeordneten, Pflichtmeldungen, Dividenden, größte Eigentümer.
+  - *Claude:* ausführliche Analyse mit Gegenthese, geprüfter These, Kill-Kriterien und Szenarien, dazu Fragen und Antworten. Frühere Analysen bleiben erhalten, die nächste sagt, was sich verändert hat.
+- **Fundamental:** alle Aktien aus Depot und Watchlist in einer Tabelle, sortierbar und gegen deine Kriterien geprüft. Zwei bis vier Aktien vergleichen. *Durchblick* rechnet Einzelwerte, Branchen und Regionen über alle ETFs zusammen, die *Depot-Prüfung* lässt Claude das Ganze ansehen.
+- **Ideen:** Aktiensuche für USA, Deutschland und Europa, zum Beispiel „Stark und abverkauft“. Die besten Treffer werden mit allen Zahlen gegen deine Kriterien geprüft.
+- **Makro:** US-Zinskurve heute und früher, Staatsanleihen aus sechs Ländern mit Abstand zum Bund, Realzinsen, Leitzinsen, Stress an Geld- und Kreditmarkt, VIX, Euro, Gold und Öl, die Lage in Sätzen nach festen Regeln und ein Macro Briefing von Claude.
+- **Livekurse:** Mit EODHD-Key laufen Kurse, Depotwert, Tageschart und Menüleiste live, für bis zu 50 Werte. Vor- und nachbörsliche Kurse stehen getrennt daneben.
+- **Kerzen und Indikatoren:** 5 Minuten, 1 Stunde, 1 Tag und 1 Woche mit gleitenden Durchschnitten, Bollinger-Bändern, RSI, MACD, Volumen, Unterstützungen und Widerständen, dazu das Chartbild in Sätzen.
+- **Journal, das sich mitfüllt:** Anlass wählen, dann liegen Zahlen, Veränderungen seit dem letzten Eintrag, Kill-Kriterien und Quartalsergebnis bereit. Claude formuliert auf Wunsch aus deinen Stichworten und fragt nach, wo die Begründung fehlt. Jeder Eintrag speichert die Kennzahlen des Tages, *Damals und heute* stellt sie später gegenüber. Einträge lassen sich bearbeiten.
+- **Zahlenprüfung:** Jede Zahl in einem Text von Claude wird mit den Daten verglichen, die Claude bekommen hat. Was sich nicht findet, ist unterstrichen.
+- **US-Zahlen ohne Key** direkt von der US-Börsenaufsicht SEC, meist mehr als zehn Jahre.
+- **Dokumentation aller Regeln und Schwellen** in [docs/fundamental-regeln.md](docs/fundamental-regeln.md), erzeugt aus dem Code.
+
+### Geändert
+
+- **Genauere Charts auch ohne Key:** der Tageschart in Schritten von einer Minute (vorher fünf), die Woche in fünf Minuten (vorher dreißig).
+- **Watchlist:** schneller Wechsel zwischen Kursen und Kennzahlen, kürzeres Formular. Beobachtete Aktien haben These, Journal, Szenarien und automatische Kill-Kriterien wie eine Position; nach einem Kauf zieht alles ins Depot um.
+- **Entscheidungs-Check:** prüft zusätzlich den Fundamental-Check, die Bewertung gegen die eigene Geschichte und ob ein Kill-Kriterium eingetreten ist.
+- **Kill-Kriterien** verstehen jetzt auch ROIC, Nettoverschuldung zu EBITDA, Zinsdeckung, Aktienzahl, Cashflow-Rendite und „zwei Jahre in Folge“.
+- **EODHD ist die erste Quelle**, sobald ein Key da ist, und springt ein, wenn Yahoo oder TradingView bei Kursen, Quartalsterminen oder Konjunkturkalender nichts liefern. *Tarif prüfen* zeigt, was dein Key freischaltet. Die übrigen Anbieter stehen eingeklappt darunter.
+- **Menü** nach Depot, Unternehmen, Beobachten und Verwaltung gegliedert. Die Kürzel ⌘1 bis ⌘9 öffnen dieselben Seiten wie bisher.
+- **Einrichtung:** ein Schritt für beide Keys.
+
+### Behoben
+
+- Bei leerem Depot stand „null“ in der Seitenleiste.
+- Ein neuer EODHD-Key wurde zuerst am Tageslimit des kostenlosen Tarifs gemessen. Depotwatch fragt jetzt vor dem ersten Abruf, was dein Tarif erlaubt.
+
 ## 1.7.0 – 2026-12-22
 
 ### Neu

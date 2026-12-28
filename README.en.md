@@ -1,9 +1,9 @@
 <h1 align="center">Depotwatch</h1>
 
 <p align="center">
-  Your portfolio in the menu bar, with honest performance, investment theses,<br>
-  a target allocation by risk class, a decision check before every trade,<br>
-  a calm news radar and a macro and earnings calendar.<br>
+  Your portfolio in the menu bar, and every stock down to its balance sheet:<br>
+  many years of accounts, valuation against its own history, analyses by Claude,<br>
+  investment theses, a journal, a decision check, a news radar and a calendar.<br>
   Runs locally, with no account and no cloud.
 </p>
 
@@ -15,6 +15,9 @@
 
 ## What it does
 
+- **Every stock down to its accounts:** revenue, margins, cash flow, return on capital and debt over many years, a fundamental check with fixed and visible thresholds, ten years of valuation using only figures published at the time, the growth already in the price, and five-year scenarios you can edit. For holdings, the watchlist and any stock you look up.
+- **Claude interprets, Depotwatch calculates:** with your own keys, Claude reads the full data sheet, news and filings, tests your thesis and writes the strongest counter-thesis. Prices and ratios always come from fixed code, and every number in the text is checked against the data.
+- **Find, compare, see the big picture:** a screener for the US, Germany and Europe, side-by-side comparison, a look through your ETFs, a macro page with yield curves and government bonds of six countries, live prices and candles.
 - **Menu bar with a quiet mode:** portfolio performance in the macOS menu bar (or the system tray on Windows and Linux) for today, 7 days, 30 days, year to date or since purchase. Amounts can be hidden, and so can the whole display.
 - **Target allocation by risk class:** a short questionnaire suggests how much belongs in each of five classes, from *1 Basis* (broad ETFs) to *5 Spekulativ* (crypto, leverage). Depotwatch classifies every holding from its volatility and drawdown, explains why, and lets you override it. A savings calculator splits new money so the allocation moves back to target, without selling anything.
 - **Decision check:** before you buy or sell, Depotwatch checks your own rules: concentration, target allocation, falling knife, earnings coming up, radar, taxes (FIFO), tranche plan. The decision goes into your journal with your reasoning.
@@ -44,13 +47,18 @@ Try it without Electron: `npm run demo`, then open http://localhost:5173.
 - **Trade Republic:** transaction export (CSV) from the app or the website, then drop the file onto *Daten & Import*. Optionally, new exports are picked up from the Downloads folder automatically.
 - **Any broker:** a CSV with one row per transaction (`date;type;isin;name;shares;price;amount;fee;tax`). Header names are recognised in English and German. A simple holdings list (ISIN, name, shares, average price) works too. See [docs/import-formate.md](docs/import-formate.md).
 
-## Optional: Claude
+## Your keys: EODHD and Claude
 
-With your own Anthropic API key, Claude tags radar headlines more precisely, writes short notes on calendar events and plays *devil's advocate* against your theses. Headlines, security names and event titles are sent, plus your thesis and kill criteria for the devil's advocate, but never quantities or amounts. The key is encrypted with the OS keychain.
+Depotwatch works without keys. It goes deep with two of your own, both encrypted with the OS keychain:
+
+- **[EODHD](https://eodhd.com)** (All-In-One plan): accounts, live prices, intraday candles, news, insider trades, filings, screener and interest rates. Without it, US accounts come straight from the SEC and others from Yahoo (about four years). EODHD's personal plans cover one person's own use, so use your own key and do not publish screenshots with real EODHD data.
+- **[Claude](https://console.anthropic.com):** analyses, questions, comparisons, journal drafts, macro briefings and radar tags. It receives figures, news, your theses and weights in percent, but never quantities or amounts. The app shows the most an analysis can cost before you start it.
+
+What goes where is listed in [docs/datenquellen.md](docs/datenquellen.md) (German), every rule and threshold in [docs/fundamental-regeln.md](docs/fundamental-regeln.md) (German).
 
 ## Data sources
 
-Yahoo Finance (prices), Google News (headlines), TradingView with Forex Factory and Yahoo as fallbacks (calendar and earnings), Google favicons (logos). These are unofficial free endpoints. They may change, fail or be delayed. *Einstellungen → Diagnose* shows what worked last.
+EODHD with your key; otherwise and as a fallback Yahoo Finance (prices), Google News (headlines), TradingView with Forex Factory and Yahoo (calendar and earnings), the SEC (US accounts) and Google favicons (logos). Apart from EODHD and the SEC these are unofficial free endpoints. They may change, fail or be delayed. *Einstellungen → Diagnose* shows what worked last.
 
 **Not investment or tax advice.**
 
