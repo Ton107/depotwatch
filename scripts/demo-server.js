@@ -214,7 +214,7 @@ function demoTrades() {
   add('SHL.DE', 'Siemens Healthineers', 44.2, 42.6, 48, 60, 70, { ...sold(45.1, 63, 60), trigger: 'Boden bei 43 €' });
   add('MSFT', 'Microsoft', 428, 413, 462, 5, 58, { ...sold(405, 44, 5), hitDay: day(49), trigger: 'Rücksetzer nach den Zahlen' });
   const a = now('ALV.DE'), m = now('ASML.AS');
-  add('ALV.DE', 'Allianz', a * 0.952, a * 0.92, a * 1.055, 7, 16, { status: 'open', stop: r2(a * 0.966), stopDay: day(4), trigger: 'Rücksetzer an die Unterstützung, Dividende im Rücken', log: [{ at: `${day(4)}T10:00:00.000Z`, kind: 'raised', from: r2(a * 0.92), to: r2(a * 0.966) }] });
+  add('ALV.DE', 'Allianz', a * 0.96, a * 0.9, a * 1.137, 3, 34, { status: 'open', stop: r2(a * 0.967), stopDay: day(4), trigger: 'Rücksetzer an die Unterstützung, Dividende im Rücken', log: [{ at: `${day(4)}T10:00:00.000Z`, kind: 'raised', from: r2(a * 0.9), to: r2(a * 0.967) }] });
   add('ASML.AS', 'ASML Holding', m * 0.955, m * 0.92, m * 1.04, 1, 3, { status: 'planned', dir: 'down', trigger: 'Rücksetzer in die alte Ausbruchszone' });
   engine.save('trades');
 }

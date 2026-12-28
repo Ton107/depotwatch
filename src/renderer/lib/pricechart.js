@@ -125,11 +125,13 @@ export function priceChart({ symbol, name, trades, lines }) {
       m.append(h('svg:title', null, `${buy ? 'Kauf' : 'Verkauf'} ${date(t.date)}: ${t.shares.toLocaleString('de-DE', { maximumFractionDigits: 4 })} Stück`));
     }
 
-    // stop, entry and target of a swing trade
-    for (const l of self.lines) {
-      if (l.price > hi || l.price < lo) continue;
-      S(svg, 'line', { x1: 0, x2: W - pR, y1: Y(l.price), y2: Y(l.price), class: 'plan' }, { stroke: l.color });
-      const t = text(W - pR - 6, Y(l.price) - 5, `${l.label} ${f(l.price)}`, 'plan-t', 'end'); t.style.fill = l.color;
+    // stop, entry and target of a swing trade; names of close lines go above and below instead of over each other
+    let used = -99;
+    for (const l of self.lines.filter((x) => x.price < hi && x.price > lo).sort((a, b) => b.price - a.price)) {
+      const y = Y(l.price);
+      S(svg, 'line', { x1: 0, x2: W - pR, y1: y, y2: y, class: 'plan' }, { stroke: l.color });
+      used = y - 5 - used < 13 ? Math.max(y + 13, used + 13) : y - 5;
+      text(W - pR - 6, used, `${l.label} ${f(l.price)}`, 'plan-t', 'end').style.fill = l.color;
     }
     for (const [y, t] of marks) text(4, y, t);
 
