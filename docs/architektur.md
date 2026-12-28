@@ -22,6 +22,7 @@ src/
     targets.js     Fragebogen, Anlageprofile, Zielaufteilung, Sparraten-Verteiler
     checks.js      Regeln des Entscheidungs-Checks
     tranches.js    Tranchenpläne
+    trade.js       Swing-Trades: CRV, Stückzahl nach Risiko, Vorschlag aus dem Chart, Verlauf und Ergebnis in R
     earnings.js    Quartalszahlen aus TradingView und Yahoo, Review fällig
     taxplan.js     Freibetrag-Optimierer, Krypto-Haltefrist
     behavior.js    Verhaltens-Spiegel
@@ -42,7 +43,8 @@ src/
     claude.js      kurze Antworten und lange Analysen als Datenstrom, Kosten
   main/          Electron-Hauptprozess
     engine.js      Zustand, Abläufe, Snapshot für Oberfläche und Menüleiste
-    features/      Erweiterungen der Engine: company, analyst, live, ideas, macro, datasources, fundamentals, earnings, risk, decisions, reports …
+    autobackup.js  wöchentliche Kopie: Ordner vorschlagen, schreiben, zurücklesen, aufräumen
+    features/      Erweiterungen der Engine: company, analyst, live, ideas, macro, datasources, fundamentals, earnings, risk, decisions, trades, backup, reports …
     store.js       JSON-Dateien mit atomarem Schreiben
     secrets.js     API-Key über safeStorage
     tray.js        Menüleiste

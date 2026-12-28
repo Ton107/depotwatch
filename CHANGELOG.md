@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.9.0 – 2026-12-28
+
+Swing-Trades nach festen Regeln und eine Sicherung, an die du nicht denken musst.
+
+### Neu
+
+- **Swing-Trades im Entscheidungs-Check:** *Kauf prüfen → Swing-Trade*. Du gibst Einstieg, Stop und Ziel ein, in Euro wie beim Broker oder in der Währung der Börse. Depotwatch rechnet Chance-Risiko, Verlust am Stop, Gewinn am Ziel und die Stückzahl, die zu deinem Risiko pro Trade passt.
+  - *Vorschlag aus dem Chart:* Stop unter der nächsten passenden Unterstützung, Ziel am nächsten passenden Widerstand, jeweils mit Begründung. Reicht das Chance-Risiko nicht, steht da, ab welchem Einstieg es passt.
+  - *Regeln:* Chance-Risiko mindestens 2 : 1, höchstens 1 % des Depots Risiko pro Trade, Stop nicht im üblichen Tagesrauschen, ein Satz zum Auslöser. Die ersten beiden stellst du in den Einstellungen ein. Eine These verlangt der Check hier nicht.
+  - *Warten auf den Einstieg:* Liegt der Einstieg woanders als der Kurs, meldet sich Depotwatch, wenn er erreicht ist, und auch, wenn der Plan vorher überholt ist.
+- **Laufende Trades** auf Übersicht, Positionsseite und im Kerzenchart: Stand in R, Abstand zum Stop, was der Stop schon sichert. Mitteilung am Stop und am Ziel, mit Livekursen auch vor- und nachbörslich. War die App zu, prüft sie die verpassten Tage nach. Verkaufen musst du selbst, und der Stop gehört auch zu deinem Broker.
+- **Stop nachziehen** mit Vorschlägen (Einstand, nächste Unterstützung). Nach unten geht es nur mit Begründung.
+- **Auswertung in R** im Journal: Durchschnitt, Treffer, wie oft du den Plan eingehalten hast, dazu der eine Satz, der am meisten zählt. Käufe und Verkäufe aus dem Import schlägt Depotwatch zum passenden Trade vor.
+- **Automatische Sicherung:** jede Woche eine Kopie nach iCloud Drive, OneDrive oder in einen Ordner deiner Wahl. Jede Kopie wird zurückgelesen und geprüft, die letzten zwölf bleiben liegen. Klappt es einmal nicht, sagt Depotwatch, warum. Einschalten unter *Daten & Import*. Keys stehen nie in der Datei.
+- **Neuer Computer:** Schon der erste Schritt der Einrichtung bietet *Sicherung laden* an.
+
+### Geändert
+
+- **Verkaufs-Check:** Zu einem laufenden Swing-Trade steht dort, ob Stop oder Ziel erreicht ist. Neuer Verkaufsgrund „Mein Stop ist erreicht“.
+- **Wochenrückblick** zeigt Trades, die eine Entscheidung brauchen, und die beendeten der Woche.
+- **Daten & Import:** Sicherung und Export stehen jetzt oben. Vor dem Laden einer Sicherung fragt Depotwatch nach.
+
+### Intern
+
+- Bricht GitHub den Mac-Bau ab, weil gerade kein Rechner frei ist, startet er von selbst neu, bis zu dreimal.
+
 ## 1.8.0 – 2026-12-28
 
 Depotwatch geht jetzt bis in die Bilanz. Grundlage sind zwei eigene Keys, die du unter *Einstellungen* einträgst: EODHD für die Zahlen, Claude für die Einordnung.

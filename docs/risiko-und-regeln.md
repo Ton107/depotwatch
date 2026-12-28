@@ -1,4 +1,4 @@
-# Risikoklassen, Zielaufteilung und Entscheidungs-Check
+# Risikoklassen, Zielaufteilung, Entscheidungs-Check und Swing-Trades
 
 Depotwatch rechnet nach festen, nachvollziehbaren Regeln. Alles hier ist eine grobe Einordnung aus vergangenen Kursen, keine Prognose und keine Anlageberatung.
 
@@ -70,6 +70,48 @@ Vor einem Kauf oder Verkauf prüft Depotwatch deine Regeln (*Einstellungen → P
 Beim Verkauf: Grund (ohne Grund: Stopp, „Bauchgefühl“: Warnung), Gewinn oder Verlust nach FIFO mit geschätzter Steuer und Sparerpauschbetrag, Krypto-Haltefrist, Quartalszahlen in Kürze, Klumpenrisiko, Risikoklasse unter Ziel.
 
 Das Ergebnis lässt sich mit deiner Begründung ins Journal übernehmen. So siehst du später, ob die Regeln recht hatten.
+
+## Swing-Trades
+
+Langfristige Käufe misst Depotwatch an deiner These, Swing-Trades an Einstieg, Stop, Ziel und Risiko. Du wählst das im Entscheidungs-Check aus.
+
+| Prüfung | Regel | Standard |
+|---|---|---|
+| Chance-Risiko (CRV) | (Ziel − Einstieg) ÷ (Einstieg − Stop). Unter deiner Grenze: Stopp, mit dem höchsten Einstieg, der noch passt. Nach Gebühren mehr als 10 % darunter: Warnung | 2 : 1 |
+| Risiko pro Trade | Verlust am Stop samt Gebühren, gemessen am Depotwert. Über deiner Grenze: Warnung, über dem Doppelten: Stopp | 1 % |
+| Abstand des Stops | weniger als eine übliche Tagesschwankung (ATR über 14 Tage): Warnung, mehr als vier: Hinweis | |
+| Widerstand vor dem Ziel | Hinweis mit dem CRV bis dorthin | |
+| Ziel über dem 52-Wochen-Hoch | Hinweis | |
+| Auslöser | kein Satz, warum gerade jetzt: Warnung | |
+
+Gewicht, Radar, Quartalszahlen, fallendes Messer, Rally-Bremse, Gebühr und eingetretene Kill-Kriterien gelten wie bei jedem Kauf. Risikoklasse und Geschäftszahlen sind bei einem Swing-Trade nur Hinweise, bei drei oder mehr schlechten Kennzahlen eine Warnung. Eine These verlangt Depotwatch hier nicht.
+
+**Stückzahl.** Vorschlag = (Depotwert × Risiko pro Trade − Gebühren für Kauf und Verkauf) ÷ (Einstieg − Stop), abgerundet auf ganze Stücke und begrenzt durch deine Grenze pro Einzelwert.
+
+**Vorschlag aus dem Chart.** Grundlage sind Zonen, an denen der Kurs in den letzten 300 Handelstagen gedreht hat.
+
+- *Stop:* ein Viertel einer Tagesschwankung unter der nächsten Unterstützung, die 1 bis 3,5 Tagesschwankungen unter dem Einstieg liegt. Gibt es keine, zwei Tagesschwankungen darunter.
+- *Ziel:* knapp unter dem nächsten Widerstand, der mindestens so weit weg ist wie der Stop. Das CRV kann dann unter deiner Regel liegen. Das ist Absicht: Ein höher geschriebenes Ziel ändert den Chart nicht. Kennt der Chart keinen solchen Widerstand, steht als Ziel der Kurs, ab dem deine Regel erfüllt ist, und das steht dabei.
+
+**Währung.** Du gibst die Kurse in Euro ein, wie du sie beim Broker siehst, oder in der Währung der Heimatbörse. Verglichen wird mit dem umgerechneten Kurs der Heimatbörse, mit Livekursen auch vor- und nachbörslich. An deinem Handelsplatz kann der Kurs leicht abweichen.
+
+**Meldungen** kommen einmal am Einstieg, am Stop und am Ziel. Ein Livekurs muss sich dafür bis zur nächsten Prüfung halten (etwa 15 Sekunden), damit ein einzelner Ausreißer keinen Alarm auslöst. War die App zu, vergleicht sie am nächsten Tag die Hochs und Tiefs der verpassten Tage. Ist der Einstieg erreicht und der Kurs wieder mehr als 3 % entfernt, zählt der nächste Kontakt neu.
+
+> Depotwatch verkauft nichts. Ein Stop schützt nur, wenn er auch bei deinem Broker liegt, und auch dort nicht vor Kurslücken über Nacht.
+
+**Stop verschieben.** Nach oben jederzeit, nach unten nur mit Begründung. Ein tiefer gesetzter Stop bleibt in der Auswertung sichtbar.
+
+**Ergebnis in R.** 1 R ist das Risiko je Stück am Anfang (Kaufkurs − erster Stop). +2 R heißt: doppelt so viel gewonnen, wie am Stop verloren gegangen wäre.
+
+| Ende eines Trades | wann | Plan eingehalten |
+|---|---|---|
+| Ziel erreicht | verkauft im letzten Zehntel der Strecke zum Ziel oder darüber | ja |
+| Am Stop verkauft | höchstens 0,1 R über dem Stop | ja |
+| Am nachgezogenen Stop verkauft | wie oben, Stop über dem Kaufkurs | ja |
+| Unter dem Stop weiter gehalten | an einem späteren Tag als der Stop und mehr als 0,1 R darunter. Eine Kurslücke am selben Tag zählt nicht dazu | nein |
+| Vor Stop und Ziel beendet | alles andere | nein |
+
+**Buchungen** aus dem Import ordnet Depotwatch nie von selbst zu. Passt ein Kauf oder Verkauf, fragt es nach.
 
 ## Tranchenplan
 

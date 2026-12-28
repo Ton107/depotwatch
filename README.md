@@ -34,6 +34,7 @@ Die meisten Depot-Apps zeigen dir vor allem eins: wie sich die Kurse heute beweg
 - **Menüleiste mit Ruhemodus:** Die Performance steht oben in der Menüleiste (macOS) oder im Infobereich (Windows, Linux), wahlweise für heute, 7 Tage, 30 Tage, seit Jahresbeginn oder seit Kauf. Beträge lassen sich ausblenden, die Anzeige auch ganz.
 - **Deine Aufteilung nach Risikoklassen:** Ein kurzer Fragebogen schlägt vor, wie viel in welche Klasse gehört, von *1 Basis* (breite ETFs) bis *5 Spekulativ* (Krypto, Hebel). Depotwatch stuft jede Position selbst ein, begründet die Einstufung und lässt dich sie ändern. Der Sparraten-Rechner verteilt neues Geld so, dass die Aufteilung wieder passt, ohne etwas zu verkaufen.
 - **Entscheidungs-Check:** Vor einem Kauf oder Verkauf prüft Depotwatch deine eigenen Regeln: Klumpenrisiko, Zielaufteilung, fallendes Messer, Quartalszahlen in Kürze, Radar, Steuern, Tranchenplan. Die Entscheidung landet mit Begründung im Journal.
+- **Swing-Trades mit Plan:** Getrennt vom Langfristigen, mit Einstieg, Stop, Ziel, Chance-Risiko und der Stückzahl, die zu deinem Risiko passt. Vorschläge kommen aus dem Chart. Depotwatch meldet sich an deinen Marken und zeigt später, ob du dich an den Plan gehalten hast.
 - **Investment-These pro Position, mit Vorlagen:** Für Qualitätswerte, Wachstum, Zykliker, Turnarounds, Dividenden, ETFs, Spekulation und Krypto gibt es Leitfragen, passende Kill-Kriterien und Kennzahlen zum Anklicken. Nach den Quartalszahlen erinnert Depotwatch an ein kurzes Review.
 - **Seit Kauf ehrlich gerechnet:** Einstand mit Gebühren, realisierte Gewinne nach FIFO, Dividenden, zeitgewichtete Rendite und für jede Position der Vergleich: *Wäre dasselbe Geld im MSCI World mehr wert?*
 - **Radar mit festen Regeln:** „Neu bewerten“ erscheint nur bei harten Ereignissen wie Gewinnwarnung, Betrug, Zerschlagung oder Kapitalerhöhung, nicht bei Kurszielen und Marktgeplänkel.
@@ -54,6 +55,7 @@ Die meisten Depot-Apps zeigen dir vor allem eins: wie sich die Kurse heute beweg
 | **Übersicht** | Depotwert, heute, seit Kauf, 7 und 30 Tage, seit Jahresbeginn, offene Aufgaben (fällige Reviews, erreichte Tranchen, Klassen außerhalb des Ziels), Chart 1T bis Max (Gewinn ohne neu investiertes Geld) mit großen Marktphasen und ihrem Grund, Käufen und Verkäufen auf der Zeitachse, Index, Einzelwerten und Watchlist zum Vergleich in jedem Zeitraum, Messen zwischen zwei Punkten durch Ziehen, Depot-Karte mit Kacheln nach Gewicht und Entwicklung. |
 | **Risikoklassen & Zielaufteilung** | Fünf Klassen, automatisch aus Schwankung und größtem Rückgang des letzten Jahres und der Art des Wertpapiers, mit Begründung, änderbar. Ziel pro Klasse und optional pro Position, Toleranz, Sparraten-Verteiler (nur Käufe), Rebalancing zur Information. |
 | **Entscheidungs-Check** | Kauf und Verkauf gegen deine Regeln prüfen: Gewicht nach dem Kauf, Zielaufteilung, These vorhanden, Radar, Abstand zu Quartalszahlen, fallendes Messer, Rally-Bremse, Gebühr, Steuer nach FIFO, Krypto-Haltefrist, dazu Fundamental-Check, Bewertung und eingetretene Kill-Kriterien. Ergebnis als Journal-Eintrag. |
+| **Swing-Trades** | Einstieg, Stop und Ziel in Euro oder in der Währung der Börse, Vorschlag aus Unterstützungen, Widerständen und Schwankung, Chance-Risiko nach deiner Regel (Standard 2 : 1), Stückzahl nach Risiko pro Trade (Standard 1 % des Depots). Mitteilung am Einstieg, am Stop und am Ziel, mit Livekursen auch vorbörslich. Stop nachziehen, passende Buchungen aus dem Import zuordnen, Auswertung in R. Verkaufen musst du selbst. |
 | **Tranchenplan** | Eine Position in Schritten aufbauen: nach Kursmarken oder Terminen, Fortschritt, Käufe werden automatisch zugeordnet, Mitteilung bei erreichter Marke. Auch für Watchlist-Ideen. |
 | **Thesen & Journal** | Vorlagen für 8 Anlagetypen mit Kill-Kriterien und Kennzahlen. Das Journal füllt sich mit: Anlass wählen, Depotwatch legt Zahlen, Veränderungen seit dem letzten Eintrag und Quartalsergebnis bereit, Claude formuliert auf Wunsch aus deinen Stichworten. Jeder Eintrag speichert die Kennzahlen des Tages, *Damals und heute* stellt sie später gegenüber. Messbare Kill-Kriterien prüft Depotwatch nach jeden Quartalszahlen selbst, auch für beobachtete Aktien. Dazu fällige Reviews und *Advocatus Diaboli* mit Claude. |
 | **Quartalszahlen** | Termine, Erwartungen und Überraschung in Prozent für Depot und Watchlist, eigener Termin von Hand, Kursreaktion, Review-Erinnerung nach den Zahlen. Aufbereitung der letzten Zahlen (Ist gegen Erwartung, Wachstum, Margen, Erwartung fürs nächste Quartal, Schlagzeilen), optional zusammengefasst von Claude. |
@@ -65,7 +67,7 @@ Die meisten Depot-Apps zeigen dir vor allem eins: wie sich die Kurse heute beweg
 | **Steuern & Erträge** | Schätzung für Deutschland: Abgeltungsteuer und Soli, Kirchensteuer, Aktienverlusttopf, Teilfreistellung, Krypto-Haltefrist, Sparerpauschbetrag. Freibetrag-Optimierer zum Jahresende. Vergleich mit dem, was der Broker einbehalten hat. |
 | **Jahresbericht** | Rendite, Erträge, Steuern, Aufteilung und Disziplin eines Jahres, als PDF speicherbar. |
 | **Bedienung** | Schnellsuche mit ⌘K (Windows und Linux: Strg K) für Seiten, Positionen und Aktionen. Hell und dunkel. |
-| **Daten** | Alles bleibt lokal. Export als CSV, Sicherung und Wiederherstellung als JSON, Diagnose der Datenquellen. |
+| **Daten** | Alles bleibt lokal. Export als CSV, auf Wunsch jede Woche eine geprüfte Sicherung nach iCloud Drive, OneDrive oder in einen Ordner deiner Wahl, Wiederherstellung auch auf einem neuen Computer, Diagnose der Datenquellen. |
 
 <details>
 <summary>Weitere Screenshots</summary>
@@ -78,6 +80,7 @@ Die meisten Depot-Apps zeigen dir vor allem eins: wie sich die Kurse heute beweg
 | **Makro**<br>![Makro](docs/screenshots/macro.png) | **Kerzen und Indikatoren**<br>![Kerzen und Indikatoren](docs/screenshots/candles.png) |
 | **Nachrichten, Insider, US-Kongress**<br>![Nachrichten, Insider, US-Kongress](docs/screenshots/company-news.png) | **Journal, das sich mitfüllt**<br>![Journal, das sich mitfüllt](docs/screenshots/journal.png) |
 | **These, Journal und Branchenvergleich**<br>![These, Journal und Branchenvergleich](docs/screenshots/thesis-figures.png) | **Watchlist mit Kennzahlen**<br>![Watchlist mit Kennzahlen](docs/screenshots/watchlist.png) |
+| **Swing-Trade prüfen**<br>![Swing-Trade prüfen](docs/screenshots/trade-check.png) | **Laufender Swing-Trade**<br>![Laufender Swing-Trade](docs/screenshots/trade.png) |
 | **Entscheidungs-Check**<br>![Entscheidungs-Check](docs/screenshots/decision-check.png) | **Position**<br>![Position](docs/screenshots/position.png) |
 | **Marktphasen mit Grund und Vergleich mit Einzelwerten**<br>![Marktphasen mit Grund und Vergleich mit Einzelwerten](docs/screenshots/chart-events.png) | **Messen zwischen zwei Punkten**<br>![Messen zwischen zwei Punkten](docs/screenshots/chart-measure.png) |
 | **Zielaufteilung**<br>![Zielaufteilung](docs/screenshots/allocation.png) | **Analyse, Risiko und Stresstest**<br>![Analyse, Risiko und Stresstest](docs/screenshots/analysis.png) |
@@ -167,6 +170,7 @@ Claude deutet, Depotwatch rechnet. Kurse aus Szenarien, Kennzahlen und Ampeln ko
 - Deine Buchungen liegen als JSON-Dateien in deinem Benutzerordner (*Einstellungen → Speicherort*).
 - Die App fragt Zahlen, Kurse, Nachrichten und Termine direkt bei den Quellen ab (siehe unten). Dabei werden Kurssymbole und Namen deiner Wertpapiere übertragen, aber keine Stückzahlen oder Beträge.
 - Deine Keys gehen nur an den jeweiligen Anbieter. Sie stehen in keiner Sicherung, keinem Export und keiner Diagnose.
+- Die automatische Sicherung ist aus, bis du sie einschaltest. Sie legt eine unverschlüsselte Kopie ohne Keys in den Ordner, den du wählst. Liegt er in iCloud Drive oder OneDrive, liegt die Kopie auch dort.
 - Der automatische Import ist aus, bis du ihn einschaltest. Dann liest Depotwatch im Downloads-Ordner nur CSV-Dateien, deren Spalten zum Trade-Republic-Export passen.
 
 ## Datenquellen und Grenzen
@@ -180,6 +184,7 @@ Bekannte Grenzen:
 - Derivate (Turbos, Optionsscheine) werden importiert, haben aber keine Kurse und werden zum Einstand bewertet.
 - Risikoklassen, Stresstest und Steuerschätzung sind grobe Rechnungen aus vergangenen Kursen, keine Prognose.
 - Fundamental-Check, Bewertung und Szenarien sind so gut wie die Daten. Bei europäischen Aktien fehlen öfter einzelne Posten; Depotwatch lässt die Regel dann weg und nennt Lücken unter *Hinweise zu den Daten*.
+- Bei Swing-Trades zählt der Kurs der Heimatbörse, in Euro umgerechnet. Dein Handelsplatz kann leicht abweichen, und eine Mitteilung ersetzt keinen Stop beim Broker.
 - Livekurse sind Handel an der Cboe (USA) und an Cboe Europe. Sie können um Cents von deinem Handelsplatz abweichen.
 
 > **Keine Anlage- oder Steuerberatung.** Depotwatch ist ein Werkzeug zum Ordnen deiner eigenen Gedanken, Regeln und Zahlen. Die Entscheidungen triffst du. Maßgeblich sind die Abrechnungen und Steuerbescheinigungen deines Brokers.
