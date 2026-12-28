@@ -149,7 +149,9 @@ test('live: trades move prices, a wrong scale is ignored, prices after hours sta
   const patch = engine.livePatch(); assert.ok(patch.rows[NVDA].price > 0); assert.ok(Math.abs(Object.values(patch.rows).reduce((a, r) => a + r.weight, 0) - 100) < 1);
   // euros per bitcoin from dollars per bitcoin
   const btc = engine.quotes['BTC-EUR']; if (btc) { const usd = engine.quotes['EURUSD=X'].price; engine.onTick('crypto', { symbol: 'BTC-USD', price: btc.price * 1.01 * usd, t, session: 'open' }); assert.ok(Math.abs(engine.quotes['BTC-EUR'].price / btc.price - 1) < 0.02); }
-  const seen = await new Promise((ok) => { engine.once('live', ok); }); assert.ok(seen.totals.value > 0);
+  // the timer of the app does not keep Node running on its own (unref), so the test does while it waits
+  const awake = setTimeout(() => {}, 10e3);
+  const seen = await new Promise((ok) => { engine.once('live', ok); }); clearTimeout(awake); assert.ok(seen.totals.value > 0);
   engine.live.stop();
   engine.setSettings({ live: { enabled: false } }); engine.liveSync(); assert.equal(engine.live, null);
 });
