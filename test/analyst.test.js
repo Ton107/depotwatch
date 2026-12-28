@@ -72,6 +72,15 @@ test('indicators: averages, RSI, MACD, ATR and bars after a split', () => {
   const p = T.picture(up); assert.equal(p.day.trend, 'auf'); assert.equal(p.week.trend, 'auf'); assert.ok(p.text.some((t) => /über der 200-Tage-Linie/.test(t)));
 });
 
+test('macro: the place in the last years counts days, not data points', () => {
+  // a year of weekly values at 1, then 80 days at 3: most points are new, most days are old
+  const day = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10), s = [];
+  for (let n = 450; n > 85; n -= 7) s.push([day(n), 1]);
+  for (let n = 80; n > 0; n--) s.push([day(n), 3]);
+  s.push([day(0), 2]);
+  const p = M.tile('x', 'x', s).place; assert.ok(p >= 80 && p <= 84, String(p));
+});
+
 test('macro: curve, change over time and the sentences that follow', () => {
   const curve = {};
   for (let i = 0; i <= 400; i += 5) { const d = new Date(Date.UTC(2025, 10, 20) + i * 864e5).toISOString().slice(0, 10); curve[d] = { '3M': 4, '2Y': 4 - i / 400, '5Y': 3.9, '10Y': 4, '20Y': 4.4, '30Y': 4.5 }; }

@@ -235,7 +235,7 @@ async function dailyJobs() {
 }
 
 async function startup() {
-  if (engine.hasEodhd()) await engine.eodPlan();
+  if (engine.hasEodhd()) engine.eodPlan(); // in the background: prices do not wait for it, counted calls do
   await engine.resolveSymbols().catch(() => {});
   engine.adoptWatched();
   await engine.refreshQuotes().catch(() => {});

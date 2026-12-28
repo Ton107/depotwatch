@@ -148,6 +148,7 @@ module.exports = {
 
   /** Ask the providers one after another until the figures are complete. */
   async fromProviders(symbol) {
+    if (this.hasEodhd()) await this.eodPlan(); // the limits of the plan, not those of the free one
     const parts = [];
     const notes = [];
     const skipped = [];
@@ -214,9 +215,9 @@ module.exports = {
       // the widest source comes first, unless the user has sorted the list
       const order = this.settings.dataSources?.order || [];
       if (!order.length || order.join() === OLD_ORDER) this.setSettings({ dataSources: { order: ['eodhd', ...ORDER.filter((x) => x !== 'eodhd')] } });
+      if (this.live) { this.live.stop(); this.live = null; } // it starts again below, once the plan is known
       E.forget();
       this.eodAgain();
-      if (this.live) { this.live.stop(); this.live = null; }
       this.providerUsage().catch(() => {}).then(() => this.liveSync());
     }
     this.dsSave();

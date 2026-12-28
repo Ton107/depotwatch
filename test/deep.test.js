@@ -209,6 +209,10 @@ test('EODHD: an upgrade of the plan with the same key is noticed', async () => {
   const chk = await engine.checkEodhd(); assert.ok(chk.areas.every((a) => a.ok));
   assert.equal((await engine.company(NVDA)).sources.statements, 'EODHD', 'no waiting until tomorrow'); assert.ok((await engine.companyExtras(NVDA)).insiders.data.length);
   assert.equal(engine.dsConfig('eodhd').perDay, 100000);
+  // noticed on the way, without a click: a stream that was refused starts again
+  let stopped = 0; engine.live?.stop(); const old = engine.live = { status: () => ({ some: false }), stop() { stopped++; } };
+  engine.dsState('eodhd').server = { limit: 20, at: 0 }; engine._planAsked = 0; await engine.eodPlan();
+  assert.equal(stopped, 1); assert.ok(engine.live && engine.live !== old); engine.live.stop();
 });
 
 test('live: places go to the depot first, whatever the market', async () => {

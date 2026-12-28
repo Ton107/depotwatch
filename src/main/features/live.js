@@ -63,7 +63,7 @@ module.exports = {
     this._bars?.clear();
     this.saveCompany();
     // a stream that waits after a refused key starts again right away
-    if (this.live && !this.live.status().some) { this.live.stop(); this.live = null; }
+    if (this.live && !this.live.status().some) { this.live.stop(); this.live = null; this.liveSync(); }
   },
 
   // ------------------------------------------------------------------ live stream

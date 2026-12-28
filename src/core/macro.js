@@ -35,6 +35,12 @@ function before(series, days) {
   for (let i = series.length - 1; i >= 0; i--) if (series[i][0] <= want) return series[i][1];
   return undefined;
 }
+/** Share of the time in which the value was lower than today; counts days, because older values are weekly. */
+function placeOf(s, now) {
+  let below = 0, all = 0;
+  for (let i = 0; i < s.length - 1; i++) { const w = Math.min(10, (Date.parse(s[i + 1][0]) - Date.parse(s[i][0])) / DAY); all += w; if (s[i][1] < now) below += w; }
+  return all > 0 ? Math.round((below / all) * 100) : undefined;
+}
 /** @param {'pp'|'%'|'pts'} kind  how a change is measured */
 function tile(id, label, series, { unit = '%', dec = 2, kind = 'pp', hint = '' } = {}) {
   const s = (series || []).filter((x) => ok(x[1]));
@@ -45,7 +51,7 @@ function tile(id, label, series, { unit = '%', dec = 2, kind = 'pp', hint = '' }
   const step = Math.max(1, Math.floor(s.length / 160));
   return {
     id, label, unit, dec, kind, hint, day: s[s.length - 1][0], now, month: diff(before(s, 30)), quarter: diff(before(s, 91)), year: diff(before(s, 365)),
-    low: Math.min(...vals), high: Math.max(...vals), place: vals.length > 60 ? Math.round((vals.filter((v) => v < now).length / vals.length) * 100) : undefined,
+    low: Math.min(...vals), high: Math.max(...vals), place: s.length > 60 ? placeOf(s, now) : undefined,
     points: s.filter((_, i) => i % step === 0 || i === s.length - 1),
   };
 }
@@ -128,7 +134,7 @@ function regime(tiles) {
   if (t.y10 && ok(t.y10.quarter)) out.push({ tone: t.y10.quarter > 0.25 ? 'warn' : t.y10.quarter < -0.25 ? 'good' : 'neutral', text: `Die Rendite zehnjähriger US-Anleihen ${Math.abs(t.y10.quarter) < 0.1 ? 'ist in drei Monaten fast unverändert' : `ist in drei Monaten um ${n(Math.abs(t.y10.quarter))} Punkte ${t.y10.quarter > 0 ? 'gestiegen' : 'gefallen'}`} (${n(t.y10.now)} %).` });
   if (t.slope) out.push({ tone: t.slope.now < 0 ? 'warn' : 'neutral', text: t.slope.now < 0 ? `Die Zinskurve ist verkehrt herum: Zwei Jahre bringen mehr als zehn (${n(t.slope.now)} Punkte).` : `Die Zinskurve ist normal: Zehn Jahre bringen ${n(t.slope.now)} Punkte mehr als zwei${ok(t.slope.quarter) && t.slope.quarter > 0.25 ? ', und sie wird steiler' : ''}.` });
   if (t.real10) out.push({ tone: t.real10.now > 2 ? 'warn' : t.real10.now < 0.5 ? 'good' : 'neutral', text: `Der Realzins liegt bei ${n(t.real10.now)} %${t.real10.now > 2 ? ', das ist Gegenwind für Gold und teure Wachstumswerte' : t.real10.now < 0.5 ? ', das ist Rückenwind für Gold und Wachstumswerte' : ''}.` });
-  if (t.vix) out.push({ tone: t.vix.now >= 25 ? 'warn' : t.vix.now < 15 ? 'neutral' : 'neutral', text: `Der VIX steht bei ${n(t.vix.now, 1)}: ${t.vix.now >= 35 ? 'Panik' : t.vix.now >= 25 ? 'nervös' : t.vix.now >= 15 ? 'normale Schwankungen' : 'sehr ruhig'}.` });
+  if (t.vix) out.push({ tone: t.vix.now >= 25 ? 'warn' : 'neutral', text: `Der VIX steht bei ${n(t.vix.now, 1)}: ${t.vix.now >= 35 ? 'Panik' : t.vix.now >= 25 ? 'nervös' : t.vix.now >= 15 ? 'normale Schwankungen' : 'sehr ruhig'}.` });
   if (t.credit && ok(t.credit.place)) out.push({ tone: t.credit.place > 85 ? 'warn' : 'neutral', text: `Am Kreditmarkt ist der Stress ${t.credit.place > 85 ? 'höher als in' : t.credit.place < 40 ? 'niedriger als in' : 'ähnlich wie in'} den meisten Wochen der letzten Jahre.` });
   if (t.eurusd && ok(t.eurusd.quarter) && Math.abs(t.eurusd.quarter) >= 2) out.push({ tone: 'neutral', text: `Der Euro ist in drei Monaten um ${n(Math.abs(t.eurusd.quarter), 1)} % ${t.eurusd.quarter > 0 ? 'gestiegen, das drückt deine Dollar-Werte in Euro' : 'gefallen, das stützt deine Dollar-Werte in Euro'}.` });
   return out;
