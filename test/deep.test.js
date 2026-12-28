@@ -9,11 +9,13 @@ const path = require('node:path');
 const { Store } = require('../src/main/store');
 const { Engine } = require('../src/main/engine');
 const fake = require('../src/demo/fake-services');
+const { forget } = require('../src/services/eodhd');
 
 const CSV = fs.readFileSync(path.join(__dirname, 'fixtures/traderepublic-sample.csv'), 'utf8');
 const NVDA = 'US67066G1040';
 
 async function make({ eodhd = 'demo-key-123456', claude = 'demo', services = {} } = {}) {
+  forget(); // downloads are shared for five minutes, but not between tests
   const keys = eodhd ? { eodhd } : {}; const notes = []; const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dw-'));
   const secrets = { claude, getApiKey: () => secrets.claude, getKey: (id) => keys[id] || null, available: () => false, async setKey(id, k) { keys[id] = k; return { persisted: false }; }, clearKey(id) { delete keys[id]; } };
   const engine = new Engine({ store: new Store(dir), services: { ...fake, ...services }, secrets, notify: (t, b, x) => notes.push([t, b, x]) });
@@ -152,6 +154,24 @@ test('live: trades move prices, a wrong scale is ignored, prices after hours sta
   engine.setSettings({ live: { enabled: false } }); engine.liveSync(); assert.equal(engine.live, null);
 });
 
+test('live: a price before the opening survives the next refresh', async () => {
+  const { engine } = await make();
+  engine.liveSync(); engine.live.stop();
+  const q = engine.quotes.NVDA, t = Date.now() + 60e3; assert.equal(q.live, undefined, 'no regular trade yet');
+  engine.onTick('us', { symbol: 'NVDA', price: q.price * 1.03, t, session: 'extended-hours' });
+  await engine.refreshQuotes(); assert.equal(engine.quotes.NVDA.ext.time, t); assert.equal(engine.quotes.NVDA.live, undefined);
+  engine.quotes.NVDA = { ...engine.quotes.NVDA, ext: { price: 1, time: 1000 } }; await engine.refreshQuotes(); assert.equal(engine.quotes.NVDA.ext, undefined, 'older than the last regular trade');
+});
+
+test('Claude: the workspace of the settings goes along with every request', async () => {
+  const seen = []; const claude = { ...fake.claude, completeJson: async (o) => { seen.push(['short', o.workspace]); return { ok: true }; }, stream: async (o) => { seen.push(['long', o.workspace]); return fake.claude.stream(o); } };
+  const { engine } = await make({ services: { claude } });
+  await engine.testClaude(); await engine.companyAsk(NVDA, 'Wie hoch ist die Marge?');
+  engine.setSettings({ claude: { workspace: 'wrkspc_01AbCdEf' } }); await engine.testClaude(); await engine.companyAsk(NVDA, 'Und die Schulden?');
+  engine.setSettings({ claude: { workspace: 'böse\r\nx: y' } }); await engine.testClaude();
+  assert.deepEqual(seen, [['short', ''], ['long', ''], ['short', 'wrkspc_01AbCdEf'], ['long', 'wrkspc_01AbCdEf'], ['short', '']]);
+});
+
 test('candles: every step has bars, indicators and the current price at the end', async () => {
   const { engine } = await make();
   for (const interval of ['5m', '1h', '1d', '1w']) {
@@ -177,6 +197,35 @@ test('EODHD key: the plan is asked first, a passing limit does not stick, a new 
   const y = await engine.companyExtras('W:MSFT'); assert.ok(y.news.data?.length, 'after a new key the areas are asked again at once');
   const chk = await engine.checkEodhd(); assert.equal(chk.areas.length, 10); assert.ok(chk.areas.every((a) => a.ok), JSON.stringify(chk.areas.filter((a) => !a.ok)));
   engine.clearProviderKey('eodhd'); assert.equal(engine.hasEodhd(), false); engine.liveSync(); assert.ok(!engine.live);
+});
+
+test('EODHD: an upgrade of the plan with the same key is noticed', async () => {
+  let paid = false;
+  const http = async (url, o) => { const u = new URL(url); if (u.pathname === '/api/user') return { status: 200, headers: {}, data: JSON.stringify({ subscriptionType: paid ? 'monthly' : 'free', apiRequests: 3, dailyRateLimit: paid ? 100000 : 20 }) }; if (!paid) return { status: 403, headers: {}, data: 'Only EOD data allowed for free users. Please, contact support@eodhistoricaldata.com to upgrade or activate your trial account.' }; return fake.providerHttp(url, o); };
+  const { engine } = await make({ services: { providerHttp: http } });
+  const before = await engine.company(NVDA); assert.equal(before.sources.statements, 'SEC'); assert.ok((await engine.companyExtras(NVDA)).insiders.error);
+  assert.equal(engine.companyCache().bySymbol.NVDA.tried, true);
+  paid = true;
+  const chk = await engine.checkEodhd(); assert.ok(chk.areas.every((a) => a.ok));
+  assert.equal((await engine.company(NVDA)).sources.statements, 'EODHD', 'no waiting until tomorrow'); assert.ok((await engine.companyExtras(NVDA)).insiders.data.length);
+  assert.equal(engine.dsConfig('eodhd').perDay, 100000);
+});
+
+test('live: places go to the depot first, whatever the market', async () => {
+  const { engine } = await make();
+  engine.watchlist = Array.from({ length: 70 }, (_, i) => ({ id: 'w' + i, symbol: `AA${String.fromCharCode(65 + (i % 26))}${String.fromCharCode(65 + Math.floor(i / 26))}`, name: 'x', decision: 'beobachten' }));
+  const { feeds, map } = engine.liveWanted();
+  assert.equal(map.size, 50); const all = Object.entries(feeds).flatMap(([f, l]) => l.map((s) => `${f}|${s}`)); assert.equal(all.length, 50);
+  for (const p of engine.ledger.open) { const l = require('../src/services/eodhd').liveOf(engine.instruments[p.key]?.symbol || ''); if (l) assert.ok(map.has(`${l.feed}|${l.symbol}`), p.key); }
+});
+
+test('nothing of the user is lost: fund data on a dropped line, a second thesis after a purchase', async () => {
+  let dead = false;
+  const { engine } = await make({ services: { providerHttp: async (u, o) => { if (dead) throw new Error('weg'); return fake.providerHttp(u, o); } } });
+  const ETF = 'IE00B4L5Y983'; const f = await engine.company(ETF); assert.ok(f.fund.holdings.length);
+  dead = true; const g = await engine.company(ETF, { force: true }); assert.ok(g.fund.holdings.length, 'older data stays'); assert.ok(g.fund.stale);
+  engine.theses[NVDA] = { thesis: 'neu', kill: [] }; engine.theses['W:NVDA'] = { thesis: 'alt', kill: ['ROIC unter 10 %'] };
+  engine.adoptWatched(); assert.equal(engine.theses[NVDA].thesis, 'neu'); assert.ok(engine.journal.some((j) => j.key === NVDA && /alt[\s\S]*ROIC unter 10 %/.test(j.text)));
 });
 
 test('build: the app never needs the demo files', () => {

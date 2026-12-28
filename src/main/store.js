@@ -85,7 +85,7 @@ const DEFAULT_SETTINGS = {
   },
   notifications: { alerts: true, radar: true, calendarDay: true, dayMovePct: 0, weekly: true, earningsReview: true, plans: true, killCheck: true },
   tax: { allowance: 1000, churchRate: 0, equityFundExemption: 0.3 },
-  claude: { model: 'claude-haiku-5-5', deepModel: 'claude-opus-5-6', depth: 'gruendlich' },
+  claude: { model: 'claude-haiku-5-5', deepModel: 'claude-opus-5-6', depth: 'gruendlich', workspace: '' },
   dataSources: { order: [] },
   live: { enabled: true },
   updates: { check: true, skipped: '' },

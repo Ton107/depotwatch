@@ -99,17 +99,18 @@ function evaluate(rule, { data, price } = {}) {
     return { status: st, values: last, value: last[0], text: `${rule.label} in den letzten Geschäftsjahren ${last.map((v) => fmt(v, rule.unit)).join(', ')} (Schwelle ${thr}, ${rule.years} Jahre in Folge)` };
   }
 
+  const half = data?.perYear === 2; // companies that report twice a year
   const qs = (data?.quarters || []).map((q) => q[rule.quarterly]).filter((v) => Number.isFinite(v));
   if (rule.quarters > 1 && rule.quarterly) {
-    if (qs.length < rule.quarters) return { status: 'unbekannt', text: `zu wenige Quartale für ${rule.quarters} in Folge` };
+    if (qs.length < rule.quarters) return { status: 'unbekannt', text: `zu wenige ${half ? 'Halbjahre' : 'Quartale'} für ${rule.quarters} in Folge` };
     const last = qs.slice(0, rule.quarters);
     const all = last.every(breach);
     const st = all ? 'verletzt' : breach(last[0]) || near(last[0]) ? 'wackelt' : 'ok';
-    return { status: st, values: last, value: last[0], text: `${rule.label} zuletzt ${last.map((v) => fmt(v, rule.unit)).join(', ')} (Schwelle ${thr}, ${rule.quarters} Quartale in Folge)` };
+    return { status: st, values: last, value: last[0], text: `${rule.label} zuletzt ${last.map((v) => fmt(v, rule.unit)).join(', ')} (Schwelle ${thr}, ${rule.quarters} ${half ? 'Halbjahre' : 'Quartale'} in Folge)` };
   }
   // one value: the latest quarter where there are quarters (growth against the year before), else the 12-month figure
   let v = qs[0];
-  let when = 'im letzten Quartal';
+  let when = half ? 'im letzten Halbjahr' : 'im letzten Quartal';
   if (!Number.isFinite(v) && rule.figure === 'revenueGrowth') v = data?.m?.revenueGrowthQ;
   if (!Number.isFinite(v) && rule.figure === 'epsGrowth') v = data?.m?.epsGrowthQ;
   if (!Number.isFinite(v)) { v = data?.m?.[rule.figure]; when = rule.when || (rule.unit === '%' ? 'über 12 Monate' : 'aktuell'); }

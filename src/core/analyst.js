@@ -63,7 +63,7 @@ function dataSheet(c, x = {}) {
     add(title, [`Geschäftsjahr ${g[0].year}: ${g[0].parts.map((y) => { const o = prev?.parts.find((z) => z.name === y.name); return `${y.name} ${fmtBig(y.v, cur)} (${p((y.v / g[0].revenue) * 100)}${o ? `, ${s((y.v / o.v - 1) * 100)} zum Vorjahr` : ''})`; }).join('; ')}`]);
   }
   if (c.picture) add('Charttechnik', c.picture.text.map((t) => '- ' + t));
-  if (x.insiders?.length) { const half = x.insiders.filter((i) => Date.parse(i.day) > Date.now() - 183 * 864e5); const sum = (b) => half.filter((i) => i.buy === b); add('Insider-Geschäfte der letzten sechs Monate (Form 4)', `${sum(true).length} Käufe für ${fmtBig(sum(true).reduce((z, i) => z + i.value, 0), 'USD')}, ${sum(false).length} Verkäufe für ${fmtBig(sum(false).reduce((z, i) => z + i.value, 0), 'USD')}.`); }
+  if (x.insiders?.length) { const half = x.insiders.filter((i) => Date.parse(i.day) > Date.now() - 183 * 864e5); const sum = (b) => half.filter((i) => i.buy === b); add('Insider-Geschäfte der letzten sechs Monate (Form 4)', `${sum(true).length} Käufe für ${fmtBig(sum(true).reduce((z, i) => z + i.value, 0), 'USD')}, ${sum(false).length} Verkäufe für ${fmtBig(sum(false).reduce((z, i) => z + i.value, 0), 'USD')}${sum(false).some((i) => i.plan) ? `, davon ${sum(false).filter((i) => i.plan).length} nach einem vorab festgelegten Plan` : ''}.`); }
   if (x.congress?.length) add('Geschäfte von US-Abgeordneten, zuletzt', x.congress.slice(0, 6).map((t) => `- ${day(t.day)} ${t.type} ${t.name} (${t.party}), ${t.range}`));
   if (x.sentiment?.length > 20) { const avg = (l) => { const w = l.reduce((z, i) => z + i.n, 0); return w ? l.reduce((z, i) => z + i.v * i.n, 0) / w : undefined; }; add('Ton der Nachrichten (−1 bis +1)', `Letzte 14 Tage ${n(avg(x.sentiment.slice(-14)), 2)}, die 90 Tage davor ${n(avg(x.sentiment.slice(-104, -14)), 2)}.`); }
   if (c.notes?.length) add('Hinweise zur Datenqualität', c.notes.map((t) => '- ' + t.text));
@@ -300,6 +300,9 @@ ${RULES}
 - luecken: was in den Daten fehlt.`;
 }
 
+/** What counts as evidence for the number check: data, sources and the user's own words, not the instructions. */
+const evidence = (prompt) => String(prompt || '').split('\n# Aufgabe\n')[0];
+
 /** Generic clean-up for the simpler answers: strings trimmed, lists cut, unknown keys dropped. */
 function cleanBy(schema, j) {
   if (schema.type === 'object') return Object.fromEntries(Object.entries(schema.properties).map(([k, q]) => [k, cleanBy(q, j?.[k])]));
@@ -317,5 +320,5 @@ function writing(partial) {
 }
 
 module.exports = {
-  dataSheet, sources, thesisText, analysisPrompt, SCHEMA, SECTIONS, cleanAnalysis, questionPrompt, JOURNAL_SCHEMA, journalPrompt, COMPARE_SCHEMA, comparePrompt, DEPOT_SCHEMA, depotPrompt, MACRO_SCHEMA, macroPrompt, cleanBy, writing, quarterLabel,
+  dataSheet, sources, thesisText, analysisPrompt, SCHEMA, SECTIONS, cleanAnalysis, questionPrompt, JOURNAL_SCHEMA, journalPrompt, COMPARE_SCHEMA, comparePrompt, DEPOT_SCHEMA, depotPrompt, MACRO_SCHEMA, macroPrompt, cleanBy, evidence, writing, quarterLabel,
 };

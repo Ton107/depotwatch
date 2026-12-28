@@ -23,6 +23,8 @@ const de = (day) => String(day || '').slice(0, 10).split('-').reverse().join('.'
 
 module.exports = {
   // ------------------------------------------------------------------ jobs
+  /** Key and, for a key of a whole organization, the workspace: goes along with every request to Claude. */
+  claudeAuth() { const w = String(this.settings.claude?.workspace || ''); return { apiKey: this.secrets.getApiKey(), workspace: /^[\w-]{6,80}$/.test(w) ? w : '' }; },
   deepModel() { return modelId(this.settings.claude?.deepModel || 'claude-opus-5-6'); },
   depthOf(d) { return DEPTHS[d] ? d : DEPTHS[this.settings.claude?.depth] ? this.settings.claude.depth : 'gruendlich'; },
 
@@ -66,15 +68,14 @@ module.exports = {
 
   /** One long answer; asks once more when the format of the answer was broken. */
   async askClaude({ prompt, schema, depth, tell, signal }) {
-    const apiKey = this.secrets.getApiKey();
-    if (!apiKey) throw new Error('Dafür braucht Depotwatch deinen Claude-API-Key (Einstellungen).');
+    if (!this.secrets.getApiKey()) throw new Error('Dafür braucht Depotwatch deinen Claude-API-Key (Einstellungen).');
     const D = DEPTHS[this.depthOf(depth)];
     let spent = 0;
     for (let round = 0; ; round++) {
       try {
         tell?.({ phase: 'denkt nach', chars: 0 });
         const r = await this.svc.claude.stream({
-          apiKey, model: this.deepModel(), prompt, schema, effort: D.effort, maxTokens: D.maxTokens, signal,
+          ...this.claudeAuth(), model: this.deepModel(), prompt, schema, effort: D.effort, maxTokens: D.maxTokens, signal,
           onProgress: (p) => tell?.({ phase: p.phase === 'denkt' ? 'denkt nach' : schema ? `schreibt: ${A.writing(p.text) || 'Antwort'}` : 'schreibt', chars: p.chars }),
         });
         return { ...r, cost: r.cost === undefined ? undefined : r.cost + spent };
@@ -112,7 +113,7 @@ module.exports = {
       const r = await this.askClaude({ prompt, schema: A.SCHEMA, depth: d, tell, signal });
       const answer = A.cleanAnalysis(r.json);
       if (!answer) throw Object.assign(new Error('Claude hat keine verwertbare Analyse geliefert.'), { cost: r.cost });
-      const audit = V.audit(answer, prompt, { skip: ['szenarien'] });
+      const audit = V.audit(answer, A.evidence(prompt), { skip: ['szenarien', 'kill'] });
       const item = {
         id: uid(), at: Date.now(), model: r.model, depth: d, cost: r.cost, usage: { in: r.usage.input_tokens, out: r.usage.output_tokens }, figures: Q.snapshot(c.figures, c.meta), answer, audit,
         sources: { statements: c.d.sources?.statements || '', news: x.news.length, filings: x.filings.length, end: c.meta.end },
@@ -132,7 +133,7 @@ module.exports = {
       const n = this.notesOf(sub.id);
       const prompt = A.questionPrompt(c, x, q, (n.questions || []).slice(0, 4).reverse());
       const r = await this.askClaude({ prompt, depth: depth || 'schnell', tell, signal });
-      const item = { at: Date.now(), q, a: r.text.slice(0, 6000), cost: r.cost, model: r.model, marks: V.unsupported(r.text.slice(0, 6000), V.numbers(prompt)).map((m) => [m.start, m.end]) };
+      const item = { at: Date.now(), q, a: r.text.slice(0, 6000), cost: r.cost, model: r.model, marks: V.unsupported(r.text.slice(0, 6000), V.numbers(`${A.evidence(prompt)}\n${q}`)).map((m) => [m.start, m.end]) };
       n.questions = [item, ...(n.questions || [])].slice(0, 30);
       this.saveNotes();
       return item;
@@ -151,7 +152,7 @@ module.exports = {
       const r = await this.askClaude({ prompt, schema: A.COMPARE_SCHEMA, depth, tell, signal });
       const answer = A.cleanBy(A.COMPARE_SCHEMA, r.json);
       const n = this.companyNotes();
-      const item = { id: uid(), at: Date.now(), key, ids: subs.map((s) => s.id), names: subs.map((s) => s.name), answer, audit: V.audit(answer, prompt), cost: r.cost, model: r.model };
+      const item = { id: uid(), at: Date.now(), key, ids: subs.map((s) => s.id), names: subs.map((s) => s.name), answer, audit: V.audit(answer, A.evidence(prompt)), cost: r.cost, model: r.model };
       n.compare = [item, ...n.compare].slice(0, 10);
       this.saveNotes();
       return item;
@@ -200,7 +201,7 @@ module.exports = {
       const prompt = A.journalPrompt(c, x, { occasion: String(occasion).slice(0, 60), draft, note: String(note || '') });
       const r = await this.askClaude({ prompt, schema: A.JOURNAL_SCHEMA, depth: 'schnell', tell, signal });
       const j = A.cleanBy(A.JOURNAL_SCHEMA, r.json);
-      return { ...j, cost: r.cost, marks: V.unsupported(j.text, V.numbers(prompt)).map((m) => [m.start, m.end]) };
+      return { ...j, cost: r.cost, marks: V.unsupported(j.text, V.numbers(A.evidence(prompt))).map((m) => [m.start, m.end]) };
     });
   },
 
@@ -235,7 +236,7 @@ module.exports = {
       const r = await this.askClaude({ prompt, schema: A.DEPOT_SCHEMA, depth, tell, signal });
       const answer = A.cleanBy(A.DEPOT_SCHEMA, r.json);
       const n = this.companyNotes();
-      const item = { id: uid(), at: Date.now(), answer, audit: V.audit(answer, prompt), cost: r.cost, model: r.model };
+      const item = { id: uid(), at: Date.now(), answer, audit: V.audit(answer, A.evidence(prompt)), cost: r.cost, model: r.model };
       n.depot = [item, ...n.depot].slice(0, 6);
       this.saveNotes();
       return item;

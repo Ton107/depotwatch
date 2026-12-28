@@ -16,7 +16,7 @@ export function depthPicker(redraw) {
   return seg(options.depths.map((d) => [d.id, d.label]), depth, (d) => { depth = d; redraw(); }, 'Denktiefe');
 }
 export const currentDepth = () => depth || undefined;
-export const depthHint = () => { const d = options?.depths.find((x) => x.id === depth); return d ? `${options.models.find((m) => m.id === options.model)?.label.replace(/ \(.*/, '') || options.model}${d.max ? `, kostet höchstens ${d.max < 1 ? `${Math.round(d.max * 100)} US-Cent` : `${plain(d.max, 2)} $`}` : ''}.` : ''; };
+export const depthHint = () => { const d = options?.depths.find((x) => x.id === depth); return d ? `${options.models.find((m) => m.id === options.model)?.label.replace(/ \(.*/, '') || options.model}${d.max ? `, kostet höchstens etwa ${d.max < 1 ? `${Math.round(d.max * 100)} US-Cent` : `${plain(d.max, 2)} $`}` : ''}.` : ''; };
 export const resetDepth = () => { options = null; };
 
 export function claudePart(v) {
@@ -62,13 +62,13 @@ function report(v, a) {
     S ? block('Szenarien', h('button', { class: 'btn small', type: 'button', onclick: async () => { const n = await attempt(() => api.companyAssume(v.id, { scenarios: S }), 'Szenarien übernommen'); if (n) { v.set(n); v.go('value'); } } }, 'In den Rechner übernehmen'),
       h('div', { class: 'tablewrap' }, h('table', { class: 'an-sc' }, h('thead', null, h('tr', null, h('th', null, ''), h('th', { class: 'r' }, 'Wachstum'), h('th', { class: 'r' }, 'Marge'), h('th', { class: 'r' }, 'KGV'), h('th', null, 'Was dafür passieren muss'))),
         h('tbody', null, ['bear', 'base', 'bull'].filter((k) => S[k]).map((k) => h('tr', null, h('td', null, h('b', null, names[k])), h('td', { class: 'r' }, percent(S[k].growth)), h('td', { class: 'r' }, percent(S[k].margin)), h('td', { class: 'r' }, plain(S[k].pe)), h('td', { class: 'small' }, S[k].text))))))) : null,
-    x.these?.length ? block('Deine These im Test', null, h('ul', { class: 'an-list' }, x.these.map((p, i) => h('li', null, tag(p.status), ' ', h('b', null, p.punkt, /[.:!?]$/.test(p.punkt) ? '' : ':'), ' ', t(`these.${i}.text`, p.text))))) : null,
+    x.these?.length ? block('Deine These im Test', null, h('ul', { class: 'an-list' }, x.these.map((p, i) => h('li', null, tag(p.status), ' ', h('b', null, t(`these.${i}.punkt`, p.punkt), /[.:!?]$/.test(p.punkt) ? '' : ':'), ' ', t(`these.${i}.text`, p.text))))) : null,
     x.gegenthese ? block('Das stärkste Gegenargument', null, h('p', null, t('gegenthese', x.gegenthese))) : null,
     kills.length ? block('Vorschläge für Kill-Kriterien', null, h('div', { class: 'chips' }, kills.map((k) => (v.opts.onKill ? h('button', { class: 'chip', type: 'button', disabled: saved.includes(k), title: 'In deine These übernehmen', onclick: (e) => { v.opts.onKill(k); e.target.textContent = '✓ ' + k; e.target.disabled = true; } }, (saved.includes(k) ? '✓ ' : '+ ') + k) : h('span', { class: 'chip' }, k))))) : null,
     h('div', { class: 'an-two' },
-      x.beobachten?.length ? block('Worauf du achten solltest', null, h('ul', { class: 'an-list' }, x.beobachten.map((b) => h('li', null, b.was, b.wann ? h('span', { class: 'mute small' }, ` (${b.wann})`) : null)))) : null,
-      x.fragen?.length ? block('Fragen an dich', null, h('ul', { class: 'an-list' }, x.fragen.map((q) => h('li', null, q)))) : null),
-    x.luecken?.length || x.sicherheit?.grund ? block('Was offen bleibt', tag(x.sicherheit?.stufe ? `Sicherheit ${x.sicherheit.stufe}` : ''), x.sicherheit?.grund ? h('p', { class: 'small' }, x.sicherheit.grund) : null, x.luecken?.length ? h('ul', { class: 'an-list small' }, x.luecken.map((q) => h('li', null, q))) : null) : null,
+      x.beobachten?.length ? block('Worauf du achten solltest', null, h('ul', { class: 'an-list' }, x.beobachten.map((b, i) => h('li', null, t(`beobachten.${i}.was`, b.was), b.wann ? h('span', { class: 'mute small' }, ` (${b.wann})`) : null)))) : null,
+      x.fragen?.length ? block('Fragen an dich', null, h('ul', { class: 'an-list' }, x.fragen.map((q, i) => h('li', null, t(`fragen.${i}`, q))))) : null),
+    x.luecken?.length || x.sicherheit?.grund ? block('Was offen bleibt', tag(x.sicherheit?.stufe ? `Sicherheit ${x.sicherheit.stufe}` : ''), x.sicherheit?.grund ? h('p', { class: 'small' }, t('sicherheit.grund', x.sicherheit.grund)) : null, x.luecken?.length ? h('ul', { class: 'an-list small' }, x.luecken.map((q, i) => h('li', null, t(`luecken.${i}`, q)))) : null) : null,
     h('p', { class: 'mute small' }, 'Claude kann sich irren und kennt deine Lebenslage nicht. Das ist keine Anlageberatung.'));
 }
 

@@ -320,12 +320,14 @@ class Engine extends EventEmitter {
     return this.keepLive(symbol, { ...q, prevClose, points: downsample(points, 1000), fetched: Date.now() });
   }
 
-  /** A trade from the live stream is newer than the refreshed quote: keep it and the minutes since then. */
+  /** Trades from the live stream that are newer than the refreshed quote stay, with the minutes since then. */
   keepLive(symbol, q) {
     const old = this.quotes[symbol];
-    if (!old?.live || !(old.live.time > (q.time || 0)) || old.currency !== q.currency) return q;
+    if (!old || old.currency !== q.currency) return q;
+    const ext = old.ext?.time > (q.time || 0) ? { ext: old.ext } : {}; // before the opening there is no regular trade yet
+    if (!(old.live?.time > (q.time || 0))) return { ...q, ...ext };
     const last = q.points[q.points.length - 1]?.[0] || 0;
-    return { ...q, price: old.live.price, time: old.live.time, live: old.live, ...(old.ext ? { ext: old.ext } : {}), points: [...q.points, ...(old.points || []).filter((p) => p[0] > last)] };
+    return { ...q, price: old.live.price, time: old.live.time, live: old.live, ...ext, points: [...q.points, ...(old.points || []).filter((p) => p[0] > last)] };
   }
 
   async refreshQuotes() {
@@ -909,8 +911,7 @@ class Engine extends EventEmitter {
       const heads = await this.svc.pool(open.map((p) => () => this.svc.news.headlines(this.instruments[p.key]?.displayName || p.name, { assetClass: p.assetClass, lang })), 4);
       if (heads.every((h) => !h || !h.length)) throw new Error('Keine Schlagzeilen geladen. Prüfe die Internetverbindung.');
       const tags = { ...(this.radar.tags || {}) };
-      const apiKey = this.secrets.getApiKey();
-      const wantClaude = !!apiKey && this.settings.radar.useClaude !== false;
+      const wantClaude = Boolean(this.secrets.getApiKey()) && this.settings.radar.useClaude !== false;
       const todo = [];
       const seen = new Set();
       open.forEach((p, i) => (heads[i] || []).forEach((h) => {
@@ -934,7 +935,7 @@ class Engine extends EventEmitter {
         let done = 0;
         await this.svc.pool(batches.map((batch) => async () => {
           try {
-            const answer = await this.svc.claude.completeJson({ apiKey, model: this.settings.claude.model, prompt: radarCore.buildTagPrompt(batch, lang), schema: radarCore.TAG_SCHEMA });
+            const answer = await this.svc.claude.completeJson({ ...this.claudeAuth(), model: this.settings.claude.model, prompt: radarCore.buildTagPrompt(batch, lang), schema: radarCore.TAG_SCHEMA });
             const parsed = radarCore.parseTagAnswer(answer, batch.map((b) => b.id));
             for (const b of batch) if (parsed[b.id]) { tags[b.k] = parsed[b.id]; fresh.add(b.k); placed++; }
           } catch (e) {
@@ -1007,8 +1008,7 @@ class Engine extends EventEmitter {
 
       const events = [...macro, ...earnings].sort((a, b) => a.ts - b.ts);
       const notes = { ...(this.calendar.notes || {}) };
-      const apiKey = this.secrets.getApiKey();
-      if (apiKey && this.settings.calendar.useClaude !== false) {
+      if (this.secrets.getApiKey() && this.settings.calendar.useClaude !== false) {
         const todo = events.filter((e) => !notes[e.id]).slice(0, 45);
         if (todo.length) {
           this.status.calendar.msg = 'Claude schreibt Notizen zu den Terminen …';
@@ -1020,7 +1020,7 @@ Fokus des Anlegers: ${this.settings.calendar.focus || 'keiner'}. Keine Empfehlun
 ${todo.map((e, i) => `[${i}] ${e.day} ${e.time || ''} ${e.region} · ${e.title}${e.forecast ? ' · Prognose ' + e.forecast : ''}${e.previous ? ' · zuvor ' + e.previous : ''}`).join('\n')}
 
 Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
-            const answer = await this.svc.claude.completeJson({ apiKey, model: this.settings.claude.model, prompt, schema: NOTES_SCHEMA });
+            const answer = await this.svc.claude.completeJson({ ...this.claudeAuth(), model: this.settings.claude.model, prompt, schema: NOTES_SCHEMA });
             const j = radarCore.extractJson(answer);
             for (const n of Array.isArray(j.notes) ? j.notes : []) { const e = todo[Number(n?.i)]; if (e && typeof n.text === 'string') notes[e.id] = n.text.slice(0, 500); }
           } catch (e) { diag.push(`Notizen von Claude fehlgeschlagen (${e.message})`); }

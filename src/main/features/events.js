@@ -288,12 +288,11 @@ module.exports = {
     const seen = new Set();
     const headlines = lists.flat().filter((x) => x && !seen.has(x.title) && seen.add(x.title)).slice(0, 8);
     let summary = '';
-    const apiKey = this.secrets.getApiKey();
-    if (apiKey && headlines.length) {
+    if (this.secrets.getApiKey() && headlines.length) {
       try {
         const names = pick.map((k) => this.nameOf(k)).join(' und ');
         const prompt = `${day ? `Am ${day} haben sich ${names}` : `Zwischen ${from} und ${to} haben sich die Aktienmärkte`} deutlich bewegt${move ? ` (${move})` : ''}. Hier sind Schlagzeilen aus diesen Tagen:\n${headlines.map((x) => '- ' + x.title).join('\n')}\n\nNenne in höchstens zwei kurzen deutschen Sätzen den wahrscheinlichsten Grund für die Bewegung. Stütze dich nur auf die Schlagzeilen. Wenn sie den Grund nicht erklären, schreibe genau: Die Schlagzeilen erklären die Bewegung nicht eindeutig.`;
-        summary = String(await this.svc.claude.complete({ apiKey, model: this.settings.claude?.model, prompt, maxTokens: 2000 }) || '').trim().slice(0, 400);
+        summary = String(await this.svc.claude.complete({ ...this.claudeAuth(), model: this.settings.claude?.model, prompt, maxTokens: 2000 }) || '').trim().slice(0, 400);
         this.health.claude = { ok: true, at: Date.now(), msg: 'Ereignis eingeordnet' };
       } catch (e) { summary = ''; }
     }

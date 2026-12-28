@@ -214,13 +214,12 @@ module.exports = {
     for (const k of ['roic', 'leverage', 'interestCover', 'dilution', 'fcfYield', 'grossMargin', 'operatingMargin', 'fcfMargin', 'netMargin', 'roe', 'revenueGrowth', 'pe', 'dividendYield']) if (Number.isFinite(f[k])) m[k] = f[k];
     if (Number.isFinite(f.peForward)) m.forwardPe = f.peForward;
     const own = q.filter((r) => Number.isFinite(r.revenue)).slice(0, 8).map((r, i) => ({ label: r.label, grossMargin: r.grossMargin, operatingMargin: r.operatingMargin, netMargin: r.netMargin, revenueYoY: r.revenueYoY, epsYoY: Number.isFinite(q[i + c.d.perYear]?.eps) && q[i + c.d.perYear].eps > 0 && Number.isFinite(r.eps) ? (r.eps / q[i + c.d.perYear].eps - 1) * 100 : undefined }));
-    return { ...(quick || {}), m, years: (c.a.years || []).slice(0, 6), quarters: own.length >= 2 && own.some((r) => Number.isFinite(r.revenueYoY)) ? own : quick?.quarters || own };
+    return { ...(quick || {}), m, perYear: c.d.perYear, years: (c.a.years || []).slice(0, 6), quarters: own.length >= 2 && own.some((r) => Number.isFinite(r.revenueYoY)) ? own : quick?.quarters || own };
   },
 
   /** Claude writes a short, sourced summary of the results; cached per release. */
   async earningsSummary(key) {
-    const apiKey = this.secrets.getApiKey();
-    if (!apiKey) throw new Error('Für die Zusammenfassung braucht Depotwatch deinen Claude-API-Key (Einstellungen).');
+    if (!this.secrets.getApiKey()) throw new Error('Für die Zusammenfassung braucht Depotwatch deinen Claude-API-Key (Einstellungen).');
     const d = await this.earningsDigest(key);
     if (!d.points.length && !d.headlines.length) throw new Error('Zu diesen Quartalszahlen liegen noch keine Daten vor.');
     const t = this.theses[key] || {};
@@ -243,7 +242,7 @@ Regeln: Deutsch, sachlich, kurz. Nutze nur die Zahlen und Schlagzeilen oben, erf
 - ausblick: was über die nächsten Quartale bekannt ist (Erwartungen der Analysten, ggf. Prognose aus den Schlagzeilen), oder "Dazu liegen keine Angaben vor."
 - these: zu jeder Kennzahl und jedem Kill-Kriterium der These ein kurzer Satz, ob die Zahlen sie berühren; leer, wenn es keine These gibt.
 - fragen: zwei bis drei Fragen, die sich der Anleger jetzt stellen sollte.`;
-    const answer = await this.svc.claude.completeJson({ apiKey, model: this.settings.claude?.model, prompt, schema: SUMMARY_SCHEMA });
+    const answer = await this.svc.claude.completeJson({ ...this.claudeAuth(), model: this.settings.claude?.model, prompt, schema: SUMMARY_SCHEMA });
     const j = extractJson(answer);
     const str = (x, n) => String(x || '').trim().slice(0, n);
     const arr = (x, k, n) => (Array.isArray(x) ? x : []).map((v) => str(v, n)).filter(Boolean).slice(0, k);

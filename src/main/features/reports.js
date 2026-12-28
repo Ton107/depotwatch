@@ -31,7 +31,7 @@ module.exports = {
   /** The same kind of request the radar sends, so the test covers the key and the chosen model. */
   async testClaude() {
     const r = await this.svc.claude.completeJson({
-      apiKey: this.secrets.getApiKey(), model: this.settings.claude.model, prompt: 'Setze ok auf true.',
+      ...this.claudeAuth(), model: this.settings.claude.model, prompt: 'Setze ok auf true.',
       schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] },
     });
     return Boolean(r);
@@ -235,8 +235,7 @@ module.exports = {
 
   // ------------------------------------------------------------------ devil's advocate
   async devilsAdvocate(key) {
-    const apiKey = this.secrets.getApiKey();
-    if (!apiKey) throw new Error('Dafür brauchst du einen Claude-API-Key (Einstellungen).');
+    if (!this.secrets.getApiKey()) throw new Error('Dafür brauchst du einen Claude-API-Key (Einstellungen).');
     const th = this.theses[key] || {};
     const ins = this.instruments[key] || {};
     const name = ins.displayName || ins.name || key;
@@ -272,7 +271,7 @@ Gib das Ergebnis in dieser Form zurück:
 {"gegenargumente":[{"titel":"…","begruendung":"…","fruehwarnzeichen":"…"}],"killkriterien":[{"kriterium":"…","messbar":true,"vorschlag":"…"}],"fehlende_risiken":["…"],"fragen":["…"]}`;
     let text;
     try {
-      text = await this.svc.claude.completeJson({ apiKey, model: this.settings.claude.model, prompt, schema: DEVIL_SCHEMA });
+      text = await this.svc.claude.completeJson({ ...this.claudeAuth(), model: this.settings.claude.model, prompt, schema: DEVIL_SCHEMA });
       this.health.claude = { ok: true, at: Date.now(), msg: 'Advocatus Diaboli' };
     } catch (e) {
       this.health.claude = { ok: false, at: Date.now(), msg: String(e.message || e) };
@@ -290,7 +289,6 @@ Gib das Ergebnis in dieser Form zurück:
 
   // ------------------------------------------------------------------ diagnostics
   async testConnections() {
-    const apiKey = this.secrets.getApiKey();
     const tests = [
       ['quotes', 'Kurse (Yahoo Finance)', async () => { const q = await this.svc.yahoo.chart('EURUSD=X', '1d', '5m'); return `EUR/USD ${q.price}`; }],
       ['search', 'Symbolsuche (Yahoo Finance)', async () => `${(await this.svc.yahoo.search('SAP')).length} Treffer für „SAP“`],
@@ -304,7 +302,7 @@ Gib das Ergebnis in dieser Form zurück:
       ['earningsYahoo', 'Quartalszahlen (Yahoo, Ersatz)', async () => { const r = E.fromYahoo(await this.svc.yahoo.earningsInfo('AAPL')); return r?.next ? `Apple: ${new Date(r.next).toLocaleDateString('de-DE')}` : 'erreichbar, aber ohne Termin'; }],
       ['news', 'Schlagzeilen (Google News)', async () => `${(await this.svc.news.headlines('DAX', { lang: 'de' })).length} Schlagzeilen zu „DAX“`],
       ['claude', 'Claude (optional)', async () => {
-        if (!apiKey) return null;
+        if (!this.secrets.getApiKey()) return null;
         await this.testClaude();
         return 'API-Key und gewähltes Modell funktionieren';
       }],

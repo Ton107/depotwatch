@@ -82,7 +82,13 @@ module.exports = {
     for (const ins of Object.values(this.instruments)) {
       const from = ins.symbol && `W:${ins.symbol}`;
       if (!from || from === ins.key) continue;
-      if (this.theses[from]) { if (!this.theses[ins.key]) this.theses[ins.key] = this.theses[from]; delete this.theses[from]; moved = true; }
+      if (this.theses[from]) {
+        const old = this.theses[from], now = this.theses[ins.key];
+        if (!now?.thesis) this.theses[ins.key] = { ...old, ...(now || {}), thesis: old.thesis, kill: now?.kill?.length ? now.kill : old.kill };
+        else if (old.thesis && old.thesis !== now.thesis) this.addJournal({ key: ins.key, kind: 'note', text: `These aus der Watchlist: ${old.thesis}${old.kill?.length ? `\n\nKill-Kriterien: ${old.kill.join('; ')}` : ''}` });
+        delete this.theses[from];
+        moved = true;
+      }
       for (const j of this.journal) if (j.key === from) { j.key = ins.key; moved = true; }
       const n = this.companyNotes().byId;
       if (n[from]) {
@@ -358,7 +364,14 @@ module.exports = {
       store.fund = { at: Date.now(), data };
       this.saveCompany();
       return { ...data, at: store.fund.at };
-    } catch (e) { store.fund = { at: Date.now(), error: String(e.message || e), passing: passing(e) }; this.saveCompany(); return { error: store.fund.error }; }
+    } catch (e) {
+      const error = String(e.message || e);
+      // older data is better than none: keep it and ask again in ten minutes
+      if (store.fund?.data) { const at = store.fund.at; store.fund.at = Date.now() - 7 * DAY + 10 * 60e3; this.saveCompany(); return { ...store.fund.data, at, stale: error }; }
+      store.fund = { at: Date.now(), error, passing: passing(e) };
+      this.saveCompany();
+      return { error };
+    }
   },
 
   /** Single stocks held directly and through funds, sectors and regions of the whole depot. */

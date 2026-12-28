@@ -76,7 +76,7 @@ const API = {
   providerUsage: () => engine.providerUsage(),
   checkUpdate: () => engine.checkUpdate({ force: true }),
   skipUpdate: (v) => engine.skipUpdate(v),
-  testApiKey: unsupported,
+  testApiKey: () => engine.testClaude(),
   exportPositions: unsupported,
   exportTransactions: unsupported,
   backup: unsupported,

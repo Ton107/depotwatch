@@ -52,7 +52,7 @@ Try it without Electron: `npm run demo`, then open http://localhost:5173.
 Depotwatch works without keys. It goes deep with two of your own, both encrypted with the OS keychain:
 
 - **[EODHD](https://eodhd.com)** (All-In-One plan): accounts, live prices, intraday candles, news, insider trades, filings, screener and interest rates. Without it, US accounts come straight from the SEC and others from Yahoo (about four years). EODHD's personal plans cover one person's own use, so use your own key and do not publish screenshots with real EODHD data.
-- **[Claude](https://console.anthropic.com):** analyses, questions, comparisons, journal drafts, macro briefings and radar tags. It receives figures, news, your theses and weights in percent, but never quantities or amounts. The app shows the most an analysis can cost before you start it.
+- **[Claude](https://platform.claude.com):** analyses, questions, comparisons, journal drafts, macro briefings and radar tags. It receives figures, news, your theses and weights in percent, but never quantities or amounts. The app shows the most an analysis can cost before you start it.
 
 What goes where is listed in [docs/datenquellen.md](docs/datenquellen.md) (German), every rule and threshold in [docs/fundamental-regeln.md](docs/fundamental-regeln.md) (German).
 

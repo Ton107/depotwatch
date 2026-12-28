@@ -9,10 +9,20 @@
  */
 const HOST = 'wss://ws.eodhistoricaldata.com/ws/';
 const MAX = 50;
-const SILENT = 4 * 60e3;       // no message at all for this long: connect again
+const SILENT = 4 * 60e3;       // no message at all for this long while the market is open: connect again
+const NIGHT = 30 * 60e3;       // the same while it is closed
 const PAUSES = [2e3, 5e3, 10e3, 20e3, 40e3, 60e3];
 
 const num = (v) => { const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN; return Number.isFinite(n) ? n : undefined; };
+
+/** Roughly the hours in which a market sends trades (UTC, with trading before and after hours in the US). */
+function trading(feed, now) {
+  const d = new Date(now), day = d.getUTCDay(), h = d.getUTCHours() + d.getUTCMinutes() / 60;
+  if (feed === 'crypto') return true;
+  if (feed === 'forex') return day !== 6 && !(day === 0 && h < 21) && !(day === 5 && h > 22);
+  if (feed === 'eu') return day >= 1 && day <= 5 && h >= 6.5 && h < 17;
+  return (day >= 1 && day <= 5 && h >= 8) || (day >= 2 && day <= 6 && h < 1);
+}
 
 /** One message of a stream -> { symbol, price, t, session } or null. */
 function parseTick(feed, m) {
@@ -144,7 +154,7 @@ class Live {
   }
 
   /** Streams of closed markets are silent; a fresh connection now and then rules out a dead line. */
-  check() { for (const [feed, f] of Object.entries(this.feeds)) if (f.state === 'open' && this.now() - f.last > SILENT) { this.close(feed); f.last = this.now(); this.open(feed); } }
+  check() { const now = this.now(); for (const [feed, f] of Object.entries(this.feeds)) if (f.state === 'open' && now - f.last > (trading(feed, now) ? SILENT : NIGHT)) { this.close(feed); f.last = this.now(); this.open(feed); } }
 
   /** @returns {{on, connected, symbols, error, feeds}} */
   status() {
@@ -157,4 +167,4 @@ class Live {
   }
 }
 
-module.exports = { Live, parseTick, MAX };
+module.exports = { Live, parseTick, trading, MAX };

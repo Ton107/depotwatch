@@ -30,7 +30,8 @@ Depotwatch geht jetzt bis in die Bilanz. Grundlage sind zwei eigene Keys, die du
 - **Kill-Kriterien** verstehen jetzt auch ROIC, Nettoverschuldung zu EBITDA, Zinsdeckung, Aktienzahl, Cashflow-Rendite und „zwei Jahre in Folge“.
 - **EODHD ist die erste Quelle**, sobald ein Key da ist, und springt ein, wenn Yahoo oder TradingView bei Kursen, Quartalsterminen oder Konjunkturkalender nichts liefern. *Tarif prüfen* zeigt, was dein Key freischaltet. Die übrigen Anbieter stehen eingeklappt darunter.
 - **Menü** nach Depot, Unternehmen, Beobachten und Verwaltung gegliedert. Die Kürzel ⌘1 bis ⌘9 öffnen dieselben Seiten wie bisher.
-- **Einrichtung:** ein Schritt für beide Keys.
+- **Einrichtung:** ein Schritt für beide Keys. Ein Key wird beim Speichern sofort geprüft, auch in den Einstellungen. Wechselst du bei EODHD den Tarif und behältst den Key, merkt Depotwatch das und holt nach, was vorher fehlte.
+- **Claude-Keys für eine ganze Organisation** funktionieren, wenn du die Workspace-ID einträgst. Fehlermeldungen von Claude stehen jetzt auf Deutsch da und sagen, was zu tun ist.
 
 ### Behoben
 

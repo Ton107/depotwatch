@@ -496,6 +496,7 @@ const claude = {
   async completeJson(opts) {
     // radar and calendar: the keyword rules and a note that says it is an example
     const keys = Object.keys(opts.schema?.properties || {});
+    if (keys.join() === 'ok') return { ok: true };
     if (keys.includes('tags')) return { tags: [] };
     if (keys.includes('notes')) return { notes: [...opts.prompt.matchAll(/^\[(\d+)\] \S+ \S* ?(\S+) · ([^·\n]+)/gm)].map((m) => ({ i: Number(m[1]), text: `Beispieltext der Demo: Hier ordnet Claude ein, über welchen Kanal „${m[3].trim()}“ auf Zinsen, Währungen und deine größten Positionen wirkt.` })) };
     if (/Quartalszahlen von/.test(opts.prompt)) {

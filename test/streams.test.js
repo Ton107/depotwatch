@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { Live, parseTick, MAX } = require('../src/services/live');
+const { Live, parseTick, trading, MAX } = require('../src/services/live');
 const C = require('../src/services/claude');
 
 // ------------------------------------------------------------------ live prices
@@ -47,7 +47,7 @@ test('live: subscribes, changes the list, stays within 50 values', () => {
 });
 
 test('live: a refused key waits, a dropped line comes back, waking up connects at once', () => {
-  const { all, Socket } = sockets(); let now = 1e12;
+  const { all, Socket } = sockets(); let now = Date.parse('2026-12-28T15:00:00Z'); // a Monday, US market open
   const l = new Live({ key: () => 'k', onTick() {}, WebSocketImpl: Socket, now: () => now });
   l.set({ us: ['NVDA'] }); l.start();
   all[0].onopen(); all[0].say({ status: 403, message: 'Server error' });
@@ -55,7 +55,15 @@ test('live: a refused key waits, a dropped line comes back, waking up connects a
   l.kick(); assert.equal(all.length, 2, 'a new connection without the long pause');
   all[1].onopen(); all[1].onclose(); assert.equal(l.feeds.us.state, 'waiting'); assert.match(l.status().error, /unterbrochen/);
   l.kick(); all[2].onopen(); now += 5 * 60e3; l.check();
-  assert.equal(all.length, 4, 'a silent connection is replaced'); l.stop();
+  assert.equal(all.length, 4, 'a silent connection is replaced');
+  now = Date.parse('2026-12-27T15:00:00Z'); l.kick(); all[4].onopen(); now += 5 * 60e3; l.check(); assert.equal(all.length, 5, 'silence on a Sunday is normal');
+  now += 30 * 60e3; l.check(); assert.equal(all.length, 6); l.stop();
+});
+
+test('live: trading hours by market', () => {
+  const at = (feed, t) => trading(feed, Date.parse(t));
+  assert.deepEqual([at('us', '2026-12-28T14:31:00Z'), at('us', '2026-12-29T00:30:00Z'), at('us', '2026-12-28T00:30:00Z'), at('us', '2026-12-26T00:30:00Z'), at('us', '2026-12-27T15:00:00Z')], [true, true, false, true, false]);
+  assert.deepEqual([at('eu', '2026-12-28T08:01:00Z'), at('eu', '2026-12-28T18:00:00Z'), at('forex', '2026-12-26T12:00:00Z'), at('forex', '2026-12-27T22:00:00Z'), at('crypto', '2026-12-26T12:00:00Z')], [true, false, false, true, true]);
 });
 
 // ------------------------------------------------------------------ Claude
@@ -71,7 +79,7 @@ async function withServer(play, run) {
       const fail = (status, message) => { r.writeHead(status, { 'content-type': 'application/json' }); r.end(JSON.stringify({ type: 'error', error: { type: 'x', message } })); };
       const text = (t) => { ev({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }); const raw = Buffer.from(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: t } })}\n\n`); for (let i = 0; i < raw.length; i += 5) r.write(raw.subarray(i, i + 5)); };
       const end = (stop = 'end_turn') => { ev({ type: 'message_delta', delta: { stop_reason: stop }, usage: { output_tokens: 500 } }); ev({ type: 'message_stop' }); r.end(); };
-      play(body, r, { ev, start, fail, text, end });
+      play(body, r, { ev, start, fail, text, end, headers: q.headers });
     });
   });
   await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
@@ -100,6 +108,30 @@ test('Claude stream: what a model does not take is left out step by step', () =>
   assert.equal(r.text, 'ok'); assert.equal(seen.length, 4);
   assert.deepEqual(seen.map((b) => [b.max_tokens, b.output_config?.effort]), [[64000, 'max'], [8192, 'max'], [8192, 'high'], [8192, undefined]]);
 }));
+
+test('Claude stream: a refused answer format goes out once more as plain text with the schema', () => withServer((b, r, h) => {
+  if (b.output_config?.format) return h.fail(400, 'output_config.format.schema: Schema is too complex.');
+  h.start(); h.text('Hier ist das Ergebnis:\n```json\n{"a":"x"}\n```'); h.end();
+}, async (ask, seen) => {
+  const r = await ask({ schema, effort: 'high' });
+  assert.deepEqual(r.json, { a: 'x' }); assert.equal(seen.length, 2); assert.equal(seen[1].output_config.effort, 'high'); assert.match(seen[1].messages[0].content, /JSON-Objekt nach diesem Schema/);
+}));
+
+test('Claude: a key for a whole organization names its workspace, everyone else sends nothing extra', async () => {
+  const NOTE = 'This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use. Add the header, or use an API key that is scoped to a workspace.';
+  const play = (b, r, h) => { const w = h.headers['anthropic-workspace-id']; if (!w) return h.fail(400, NOTE); if (w !== 'wrkspc_gut') return h.fail(404, `Workspace ${w} not found.`); h.start(); h.text('ok'); return h.end(); };
+  await withServer(play, async (ask, seen) => {
+    await assert.rejects(ask({ schema }), /ganze Organisation.*Workspace-ID/); assert.equal(seen.length, 1, 'no second try with the same key');
+    await assert.rejects(ask({ workspace: 'wrkspc_falsch' }), /passt nicht/);
+    assert.equal((await ask({ workspace: 'wrkspc_gut' })).text, 'ok');
+  });
+  const orig = globalThis.fetch, sent = [];
+  globalThis.fetch = async (u, o) => { sent.push(o.headers); return new Response(JSON.stringify(o.headers['anthropic-workspace-id'] ? { content: [{ type: 'text', text: '{"a":"x"}' }] } : { error: { type: 'invalid_request_error', message: NOTE } }), { status: o.headers['anthropic-workspace-id'] ? 200 : 400 }); };
+  try {
+    await assert.rejects(C.completeJson({ apiKey: 'k', prompt: 'x', schema }), /ganze Organisation/); assert.equal(sent.length, 1);
+    assert.deepEqual(await C.completeJson({ apiKey: 'k', workspace: 'wrkspc_gut', prompt: 'x', schema }), { a: 'x' });
+  } finally { globalThis.fetch = orig; }
+});
 
 test('Claude stream: errors in plain words, cancelling, silence, broken answers', async () => {
   const one = (play, o, check) => withServer(play, async (ask) => { await assert.rejects(ask(o), check); });

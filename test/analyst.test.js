@@ -43,6 +43,19 @@ test('Claude: foreign text stays a source, answers are cleaned, progress names t
   [A.SCHEMA, A.JOURNAL_SCHEMA, A.COMPARE_SCHEMA, A.DEPOT_SCHEMA, A.MACRO_SCHEMA].forEach(walk);
 });
 
+test('kill criteria: companies that report twice a year get half-years, not quarters', () => {
+  const data = { perYear: 2, quarters: [{ grossMargin: 58 }, { grossMargin: 57 }], m: {} };
+  assert.match(K.evaluate(K.parse('Bruttomarge unter 60 %'), { data }).text, /im letzten Halbjahr 58 %/);
+  assert.match(K.evaluate(K.parse('Bruttomarge zwei Quartale in Folge unter 60 %'), { data }).text, /2 Halbjahre in Folge/);
+  assert.match(K.evaluate(K.parse('Bruttomarge unter 60 %'), { data: { ...data, perYear: 4 } }).text, /im letzten Quartal/);
+});
+
+test('number check: instructions are no evidence', () => {
+  const prompt = `# Datenblatt\n\nBruttomarge 71 %\n\n# Aufgabe\n\nzum Beispiel „Bruttomarge unter 60 %“`;
+  assert.equal(V.audit({ a: 'Die Marge liegt bei 60 %.' }, A.evidence(prompt)).open, 1);
+  assert.equal(V.audit({ a: 'Die Marge liegt bei 71 %.' }, A.evidence(prompt)).open, 0);
+});
+
 test('indicators: averages, RSI, MACD, ATR and bars after a split', () => {
   assert.deepEqual(T.sma([1, 2, 3, 4], 2), [undefined, 1.5, 2.5, 3.5]);
   close(T.ema([1, 2, 3, 4], 3).at(-1), 3); // start 2, then 4 * 0.5 + 2 * 0.5

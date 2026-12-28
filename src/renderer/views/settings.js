@@ -7,6 +7,7 @@ import { resetCompanies } from '../lib/company/view.js';
 import { resetTable } from './companies.js';
 
 let keyInput = '';
+const claudeTest = { busy: false, result: null }; // last test of the Claude key
 const provKeys = {};      // typed provider keys, survive re-renders
 const provTest = {};      // last test result per provider
 let usageAsked = false;
@@ -134,6 +135,9 @@ export function render(root, s, ctx) {
       info ? h('p', { class: 'small mute' }, `Daten: ${info.dataDir}${info.keychain === false ? ' · Kein Schlüsselbund verfügbar' : ''}`) : null)));
 }
 
+/** Where the key comes from, also for the setup. */
+export const CLAUDE_KEY_HINT = 'Den Key legst du in der Claude Console unter „API keys“ an. Wähl dort bei „Scope“ einen Workspace und bei „Expires“ die Option „Never“, sonst läuft der Key ab.';
+
 const fmtN = (n) => Number(n || 0).toLocaleString('de-DE');
 const clean = (e) => String(e?.message || e).replace(/^Error invoking remote method 'api': (Error: )?/, '');
 
@@ -175,20 +179,36 @@ function eodhdCard(s, ctx, check) {
 function claudeCard(s, ctx, save, check) {
   const st = s.settings;
   const set = (patch) => save({ claude: patch }).then(() => resetDepth());
-  return card('Claude: Analysen und Einordnung', s.hasApiKey ? h('span', { class: 'tag good' }, 'API-Key hinterlegt') : h('span', { class: 'tag' }, 'kein Key'),
+  const test = async () => {
+    claudeTest.busy = true; claudeTest.result = null; ctx.rerender();
+    try { await ctx.api.testApiKey(); claudeTest.result = { ok: true, text: 'Verbindung steht: Claude hat geantwortet.' }; } catch (e) { claudeTest.result = { ok: false, text: clean(e) }; }
+    claudeTest.busy = false; ctx.rerender();
+  };
+  const workspace = st.claude.workspace || '', last = claudeTest.result, bad = last && !last.ok;
+  return card('Claude: Analysen und Einordnung', !s.hasApiKey ? h('span', { class: 'tag' }, 'kein Key') : bad ? h('span', { class: 'tag bad' }, 'Problem') : h('span', { class: 'tag good' }, last ? 'verbunden' : 'API-Key hinterlegt'),
     h('p', { class: 'small' }, 'Claude analysiert Aktien und dein Depot, schreibt Macro Briefings und Journal-Entwürfe, beantwortet Fragen zu den Zahlen, ordnet Schlagzeilen ein und sucht Gegenargumente zu deinen Thesen.'),
     h('div', { class: 'form' },
       s.hasApiKey
-        ? h('div', { class: 'actions' },
-          h('button', { class: 'btn', type: 'button', onclick: async () => { const ok = await attempt(() => ctx.api.testApiKey()); if (ok) toast('Der Key funktioniert.'); } }, 'Verbindung testen'),
-          h('button', { class: 'btn danger', type: 'button', onclick: () => attempt(() => ctx.api.clearApiKey(), 'API-Key entfernt') }, 'Key entfernen'))
+        ? [h('div', { class: 'actions' },
+          h('button', { class: 'btn', type: 'button', disabled: claudeTest.busy, onclick: test }, claudeTest.busy ? [spinner(), ' fragt Claude …'] : 'Verbindung testen'),
+          h('button', { class: 'btn danger', type: 'button', onclick: () => { claudeTest.result = null; attempt(() => ctx.api.clearApiKey(), 'API-Key entfernt'); } }, 'Key entfernen')),
+        last ? h('div', { class: 'notice small ' + (bad ? 'bad' : 'info') }, last.text) : null,
+        h('details', { class: 'more', open: Boolean(workspace) || (bad && /Workspace/.test(last.text)) }, h('summary', null, 'Key für die ganze Organisation'),
+          h('label', { class: 'field', style: { marginTop: '8px' } }, 'Workspace-ID', h('input', {
+            type: 'text', value: workspace, placeholder: 'wrkspc_…', spellcheck: 'false', style: { maxWidth: '340px' },
+            onchange: (e) => { const v = e.target.value.trim(); if (v && !/^wrkspc_[A-Za-z0-9]{8,60}$/.test(v)) { toast('Eine Workspace-ID beginnt mit „wrkspc_“.', 'bad'); return; } set({ workspace: v }).then(test); },
+          })),
+          h('p', { class: 'mute small' }, 'Nur nötig, wenn dein Key den Scope „Organization“ hat. Die ID steht in der Claude Console unter „Workspaces“.'))]
         : [h('div', { class: 'actions' },
           h('input', { type: 'password', placeholder: 'sk-ant-…', value: keyInput, autocomplete: 'off', 'aria-label': 'API-Key', oninput: (e) => { keyInput = e.target.value; }, style: { maxWidth: '340px' } }),
           h('button', { class: 'btn primary', type: 'button', onclick: async () => {
             const r = await attempt(() => ctx.api.setApiKey(keyInput));
-            if (r) { keyInput = ''; resetDepth(); resetCompanies(); toast(r.persisted ? 'API-Key sicher gespeichert' : 'Kein Schlüsselbund verfügbar: Der Key gilt nur bis zum Beenden.'); }
-          } }, 'Speichern')),
-        h('p', { class: 'mute small' }, 'Einen Key bekommst du in der Claude Console unter console.anthropic.com.')],
+            if (!r) return;
+            keyInput = ''; resetDepth(); resetCompanies();
+            toast(r.persisted ? 'API-Key sicher gespeichert' : 'Kein Schlüsselbund verfügbar: Der Key gilt nur bis zum Beenden.');
+            test();
+          } }, 'Speichern und testen')),
+        h('p', { class: 'mute small' }, `${CLAUDE_KEY_HINT} `, h('button', { class: 'link small', type: 'button', onclick: () => ctx.api.openExternal('https://platform.claude.com/settings/keys') }, 'Claude Console öffnen'))],
       h('div', { class: 'form-row' },
         h('label', { class: 'field' }, 'Modell für Analysen', h('select', { onchange: (e) => set({ deepModel: e.target.value }) }, s.claudeModels.map((m) => h('option', { value: m.id, selected: s.deep?.model === m.id }, m.label)))),
         h('label', { class: 'field' }, 'Denktiefe', h('select', { onchange: (e) => set({ depth: e.target.value }) }, [['schnell', 'Schnell'], ['gruendlich', 'Gründlich'], ['maximal', 'Maximal']].map(([v, l]) => h('option', { value: v, selected: s.deep?.depth === v }, l))))),

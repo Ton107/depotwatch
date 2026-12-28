@@ -1,7 +1,8 @@
 import { h, fill, add } from '../lib/dom.js';
 import { pct } from '../lib/format.js';
-import { attempt, seg, riskBadge, RISK_NAMES, toast, logo } from '../lib/ui.js';
+import { attempt, seg, riskBadge, RISK_NAMES, toast, logo, spinner } from '../lib/ui.js';
 import { importBox } from './data.js';
+import { CLAUDE_KEY_HINT } from './settings.js';
 
 const STEPS = ['Willkommen', 'Anlageprofil', 'Zielaufteilung', 'Regeln', 'Depot', 'Risikoklassen', 'Menüleiste', 'Deine Keys', 'Fertig'];
 const BENCHMARKS = [
@@ -206,17 +207,36 @@ function menubar(el, s, ctx, nav) {
 /** The two services with an own key; both can wait. */
 function keys(el, s, ctx, nav) {
   const hasEod = s.dataSources?.providers.some((p) => p.id === 'eodhd' && p.hasKey);
-  const field = (has, id, placeholder, label, store) => (has ? h('div', { class: 'notice info' }, '✓ Ein Key ist hinterlegt.') : h('div', { class: 'actions' },
-    h('input', { type: 'password', placeholder, value: W[id] || '', autocomplete: 'off', 'aria-label': label, style: { maxWidth: '360px' }, oninput: (e) => { W[id] = e.target.value; } }),
-    h('button', { class: 'btn', type: 'button', onclick: async () => { const r = await attempt(() => store(W[id])); if (r) { W[id] = ''; toast(r.persisted ? 'Key sicher gespeichert' : 'Kein Schlüsselbund: Der Key gilt bis zum Beenden.'); ctx.rerender(); } } }, 'Speichern')));
+  /** One key: stored, then tried out right away, so a typing mistake does not show up days later. */
+  const field = (has, id, placeholder, label, { store, test, clear }) => {
+    const t = (W.tests ||= {})[id];
+    if (has) {
+      return h('div', { class: 'notice ' + (t && !t.ok && !t.busy ? 'bad' : 'info') }, !t ? '✓ Ein Key ist hinterlegt.' : t.busy ? [spinner(), ' prüft den Key …'] : t.ok ? '✓ Der Key funktioniert.' : [t.text, ' ',
+        h('button', { class: 'link', type: 'button', onclick: async () => { delete W.tests[id]; await attempt(clear); ctx.rerender(); } }, 'Anderen Key eintragen')]);
+    }
+    const save = async () => {
+      const r = await attempt(() => store(W[id]));
+      if (!r) return;
+      const mine = W;
+      mine[id] = ''; mine.tests[id] = { busy: true };
+      toast(r.persisted ? 'Key sicher gespeichert' : 'Kein Schlüsselbund: Der Key gilt bis zum Beenden.');
+      ctx.rerender();
+      try { await test(); mine.tests[id] = { ok: true }; } catch (e) { mine.tests[id] = { ok: false, text: String(e.message || e).replace(/^Error invoking remote method 'api': (Error: )?/, '') }; }
+      ctx.rerender();
+    };
+    return h('div', { class: 'actions' },
+      h('input', { type: 'password', placeholder, value: W[id] || '', autocomplete: 'off', 'aria-label': label, style: { maxWidth: '360px' }, oninput: (e) => { W[id] = e.target.value; } }),
+      h('button', { class: 'btn', type: 'button', onclick: save }, 'Speichern'));
+  };
   add(el, h('h2', null, 'Zahlen und Analysen'),
     h('p', { class: 'small' }, 'Zwei Dienste machen Depotwatch gründlich. Du brauchst dafür je einen eigenen Key, den du auch später in den Einstellungen eintragen kannst.'),
     h('h3', null, 'EODHD'),
     h('p', { class: 'small' }, 'Geschäftszahlen über viele Jahre, Livekurse, Kerzen im Minutentakt, Nachrichten, Insider-Geschäfte, Aktiensuche und Zinsdaten. Ohne Key nimmt Depotwatch Yahoo, TradingView und die US-Börsenaufsicht.'),
-    field(hasEod, 'eod', 'Dein API-Key von EODHD', 'API-Key EODHD', (k) => ctx.api.setProviderKey('eodhd', k)),
+    field(hasEod, 'eod', 'Dein API-Key von EODHD', 'API-Key EODHD', { store: (k) => ctx.api.setProviderKey('eodhd', k), test: async () => { const r = await ctx.api.testProvider('eodhd'); if (r && !r.ok) throw new Error(r.text); }, clear: () => ctx.api.clearProviderKey('eodhd') }),
     h('h3', null, 'Claude'),
     h('p', { class: 'small' }, 'Claude analysiert Aktien und dein Depot, hilft beim Journal, schreibt Macro Briefings und ordnet Schlagzeilen ein. An Claude gehen Kennzahlen, Schlagzeilen, deine Thesen und Gewichte in Prozent, nie Stückzahlen oder Beträge.'),
-    field(s.hasApiKey, 'key', 'sk-ant-…', 'API-Key Claude', (k) => ctx.api.setApiKey(k)),
+    field(s.hasApiKey, 'key', 'sk-ant-…', 'API-Key Claude', { store: (k) => ctx.api.setApiKey(k), test: () => ctx.api.testApiKey(), clear: () => ctx.api.clearApiKey() }),
+    s.hasApiKey ? null : h('p', { class: 'mute small' }, CLAUDE_KEY_HINT),
     nav(8, { label: hasEod || s.hasApiKey ? 'Weiter' : 'Ohne Keys weiter' }));
 }
 

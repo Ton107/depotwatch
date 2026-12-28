@@ -5,7 +5,7 @@
  * Mixed into Engine.prototype.
  */
 const E = require('../../services/eodhd');
-const { Live } = require('../../services/live');
+const { Live, MAX } = require('../../services/live');
 const T = require('../../core/technicals');
 const D = require('../../core/day');
 const { fxPair } = require('../../core/fx');
@@ -35,11 +35,35 @@ module.exports = {
    * measured against the limits of the free plan.
    */
   eodPlan() {
-    const s = this.dsState('eodhd');
-    if (s.server?.limit > 0 || (this._planAsked && Date.now() - this._planAsked < 60e3)) return this._plan || Promise.resolve();
-    this._planAsked = Date.now();
-    this._plan = E.user((url, o) => this.providerCall('eodhd', url, o)).then((u) => { if (u.limit > 0) { s.server = { ...u, at: Date.now() }; this.dsSave(); } }).catch(() => {});
+    const s = this.dsState('eodhd'), now = Date.now(), known = s.server?.limit;
+    // the small limit of the free plan is asked again now and then: the plan may have been upgraded since
+    const fresh = known > 100 ? 12 * 3600e3 : 10 * MINUTE;
+    if ((known > 0 && now - (s.server.at || 0) < fresh) || (this._planAsked && now - this._planAsked < 60e3)) return this._plan || Promise.resolve();
+    this._planAsked = now;
+    this._plan = E.user((url, o) => this.providerCall('eodhd', url, o)).then((u) => this.eodServer(u)).catch(() => {});
     return this._plan;
+  },
+
+  /** Remembers what EODHD says about the plan; after an upgrade everything that was missing is asked again. */
+  eodServer(u) {
+    if (!(u?.limit > 0)) return;
+    const s = this.dsState('eodhd'), before = s.server?.limit || 0;
+    s.server = { ...u, at: Date.now() };
+    if (before > 0 && u.limit > before) this.eodAgain();
+    this.dsSave();
+  },
+
+  /** Forgets every "not in your plan": used after a new key, an upgrade and the check of the plan. */
+  eodAgain() {
+    Object.assign(this.dsState('eodhd'), { until: 0, lastError: '', miss: {} });
+    const c = this.companyCache();
+    for (const x of Object.values(c.extra)) for (const k of Object.keys(x)) if (x[k]?.error) delete x[k];
+    for (const r of Object.values(c.bySymbol)) { delete r.tried; delete r.retryAt; }
+    for (const x of Object.values(this.macroCache().series)) if (x.error) x.at = 0;
+    this._bars?.clear();
+    this.saveCompany();
+    // a stream that waits after a refused key starts again right away
+    if (this.live && !this.live.status().some) { this.live.stop(); this.live = null; }
   },
 
   // ------------------------------------------------------------------ live stream
@@ -50,6 +74,8 @@ module.exports = {
       const l = E.liveOf(y);
       if (!l) return;
       const k = `${l.feed}|${l.symbol}`;
+      // the places go to the depot first, whatever the market
+      if (!map.has(k) && map.size >= MAX) return;
       if (!map.has(k)) { map.set(k, new Set()); feeds[l.feed].push(l.symbol); }
       map.get(k).add(y);
     };

@@ -83,11 +83,14 @@ function raw(code, call) {
   if (recent.size > 12) recent.delete(recent.keys().next().value);
   return p;
 }
+/** Drops the downloads of the last minutes, for example after a new key. */
+const forget = () => recent.clear();
 async function load(code, call) {
   const get = async (c) => {
     try { return await call(`${BASE}/v1.1/fundamentals/${enc(c)}?fmt=json`, OPT(10, 45000)); } catch (e) {
       if (e.kind === 'limit' || e.kind === 'auth') throw e;
-      return call(`${BASE}/fundamentals/${enc(c)}?fmt=json`, OPT(10, 45000));
+      // out of calls for the second try: the first answer is the reason that counts
+      return call(`${BASE}/fundamentals/${enc(c)}?fmt=json`, OPT(10, 45000)).catch((again) => { throw again.kind === 'limit' ? e : again; });
     }
   };
   let j = await get(code);
@@ -354,6 +357,6 @@ async function user(call) {
 
 module.exports = {
   BOND_COUNTRIES, BOND_TENORS, BONDS_KNOWN, bondCodes, bondYield,
-  forget: () => recent.clear(), BASE, EXCHANGE, resolve, codeOf, toYahoo, liveOf, company, raw, parseEtf, etf, barsOf, daily, splits, dividends, intraday, quotes, minuteBars, parseNews, news, sentiment, earnings, upcomingDividends,
+  forget, BASE, EXCHANGE, resolve, codeOf, toYahoo, liveOf, company, raw, parseEtf, etf, barsOf, daily, splits, dividends, intraday, quotes, minuteBars, parseNews, news, sentiment, earnings, upcomingDividends,
   parseForm4, insiders, parseCongress, congress, parse8k, filings, parseSegments, segments, screener, parseCurve, yields, policyRates, fundingStress, creditStress, economicEvents, search, user,
 };

@@ -153,11 +153,11 @@ Hast du keine Buchungsliste, geht auch eine **Bestandsliste** (ISIN, Name, Stüc
 
 ## Deine Keys: EODHD und Claude
 
-Depotwatch läuft ohne Keys. Richtig tief geht es mit zwei eigenen, die du in der Einrichtung oder unter *Einstellungen* einträgst. Beide liegen verschlüsselt im Schlüsselbund des Betriebssystems.
+Depotwatch läuft ohne Keys. Richtig tief geht es mit zwei eigenen, die du in der Einrichtung oder unter *Einstellungen* einträgst. Beide liegen verschlüsselt im Schlüsselbund des Betriebssystems und werden beim Speichern sofort geprüft.
 
 **[EODHD](https://eodhd.com)** liefert Geschäftszahlen über viele Jahre, Livekurse, Kerzen im Minutentakt, Nachrichten mit Text, Insider-Geschäfte, Pflichtmeldungen, die Aktiensuche und Zinsdaten. Alles zusammen gibt es im Tarif All-In-One. *Tarif prüfen* fragt jeden Bereich einmal ab und zeigt, was dein Key freischaltet; was fehlt, ersetzt Depotwatch, soweit es geht. Der Verbrauch steht daneben. Ohne Key kommen die Zahlen von US-Unternehmen direkt von der US-Börsenaufsicht SEC, alle anderen von Yahoo (etwa vier Jahre).
 
-**[Claude](https://console.anthropic.com)** analysiert Aktien und das ganze Depot, beantwortet Fragen zu den Zahlen, vergleicht Unternehmen, formuliert Journal-Einträge, schreibt Macro Briefings, ordnet Schlagzeilen im Radar ein und spielt den **Advocatus Diaboli**. Du wählst Modell und Denktiefe; vor jeder Analyse steht, was sie höchstens kostet, danach, was sie gekostet hat.
+**[Claude](https://platform.claude.com)** analysiert Aktien und das ganze Depot, beantwortet Fragen zu den Zahlen, vergleicht Unternehmen, formuliert Journal-Einträge, schreibt Macro Briefings, ordnet Schlagzeilen im Radar ein und spielt den **Advocatus Diaboli**. Du wählst Modell und Denktiefe; vor jeder Analyse steht, was sie höchstens kostet, danach, was sie gekostet hat. Beim Anlegen des Keys wählst du bei *Scope* einen Workspace und bei *Expires* die Option *Never*. Gilt der Key für die ganze Organisation, trägst du in den Einstellungen zusätzlich die Workspace-ID ein.
 
 Claude deutet, Depotwatch rechnet. Kurse aus Szenarien, Kennzahlen und Ampeln kommen immer aus festem Code. Zahlen im Text, die nicht in den Daten stehen, sind unterstrichen. Was genau an Claude geht, steht in [docs/datenquellen.md](docs/datenquellen.md): Kennzahlen, Nachrichten, deine Thesen und Gewichte in Prozent, **aber nie Stückzahlen oder Beträge**.
 

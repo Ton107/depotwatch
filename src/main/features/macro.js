@@ -77,7 +77,7 @@ module.exports = {
       tell({ phase: 'sammelt Zinsen und Märkte' });
       const sheet = await this.macroSheet();
       const now = Date.now();
-      const list = (this.calendar.events || []).filter((e) => e.kind !== 'earnings' && e.day >= iso(now) && e.day <= iso(now + 30 * DAY) && e.importance >= 3).slice(0, 24).map((e) => `- ${e.day.split('-').reverse().join('.')}: ${e.title}${e.country ? ` (${e.country})` : ''}`);
+      const list = (this.calendar.events || []).filter((e) => e.kind !== 'earnings' && e.day >= iso(now) && e.day <= iso(now + 30 * DAY) && e.importance >= 3).slice(0, 24).map((e) => `- ${e.day.split('-').reverse().join('.')}: ${e.title}${e.region ? ` (${e.region})` : ''}`);
       let past = [];
       if (this.hasEodhd()) {
         tell({ phase: 'liest Konjunkturdaten' });
@@ -91,7 +91,7 @@ module.exports = {
       const r = await this.askClaude({ prompt, schema: A.MACRO_SCHEMA, depth, tell, signal });
       const answer = A.cleanBy(A.MACRO_SCHEMA, r.json);
       const n = this.companyNotes();
-      const item = { id: now.toString(36), at: now, answer, audit: V.audit(answer, prompt), cost: r.cost, model: r.model };
+      const item = { id: now.toString(36), at: now, answer, audit: V.audit(answer, A.evidence(prompt)), cost: r.cost, model: r.model };
       n.macro = [item, ...n.macro].slice(0, 10);
       this.saveNotes();
       return item;

@@ -214,8 +214,8 @@ module.exports = {
       // the widest source comes first, unless the user has sorted the list
       const order = this.settings.dataSources?.order || [];
       if (!order.length || order.join() === OLD_ORDER) this.setSettings({ dataSources: { order: ['eodhd', ...ORDER.filter((x) => x !== 'eodhd')] } });
-      for (const c of Object.values(this.companyCache().extra)) for (const k of Object.keys(c)) if (c[k]?.error) delete c[k];
-      // a stream that waits after a refused key starts again right away
+      E.forget();
+      this.eodAgain();
       if (this.live) { this.live.stop(); this.live = null; }
       this.providerUsage().catch(() => {}).then(() => this.liveSync());
     }
@@ -262,7 +262,7 @@ module.exports = {
       if (!P.usage || !this.secrets.getKey?.(id)) continue;
       const s = this.dsState(id);
       if (s.server && Date.now() - s.server.at < 5 * 60e3) continue;
-      try { s.server = { ...(await P.usage((u, o) => this.providerCall(id, u, o))), at: Date.now() }; } catch { /* shown as last error */ }
+      try { const u = await P.usage((x, o) => this.providerCall(id, x, o)); if (id === 'eodhd') this.eodServer(u); else s.server = { ...u, at: Date.now() }; } catch { /* shown as last error */ }
     }
     this.dsSave();
     this.changed();
@@ -278,7 +278,7 @@ module.exports = {
     s.until = 0;
     const call = this.eod();
     let u;
-    try { u = await E.user(call); s.server = { ...u, at: Date.now() }; } catch (e) { if (e.kind === 'auth') throw new Error('EODHD hat den Key abgelehnt. Prüf ihn auf eodhd.com unter Settings.'); }
+    try { u = await E.user(call); this.eodServer(u); } catch (e) { if (e.kind === 'auth') throw new Error('EODHD hat den Key abgelehnt. Prüf ihn auf eodhd.com unter Settings.'); }
     const day = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
     const n = (x, what) => { const k = Array.isArray(x) ? x.length : Object.keys(x || {}).length; if (!k) throw new Error('keine Daten'); return `${k} ${what}`; };
     const tests = [
@@ -298,7 +298,7 @@ module.exports = {
       try { areas.push({ id, label, ok: true, msg: await fn() }); } catch (e) { areas.push({ id, label, ok: false, msg: String(e.message || e) }); if (e.kind === 'auth' || e.kind === 'limit') break; }
     }
     s.areas = areas;
-    s.lastOkAt = areas.some((a) => a.ok) ? Date.now() : s.lastOkAt;
+    if (areas.some((a) => a.ok)) { this.eodAgain(); s.lastOkAt = Date.now(); }
     this.dsSave();
     this.liveSync();
     this.changed();

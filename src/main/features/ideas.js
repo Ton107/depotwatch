@@ -39,7 +39,7 @@ module.exports = {
    *   minCap in billions of the exchange's currency; count = how many hits get the full check
    */
   async ideasSearch({ preset = 'abverkauft', market = 'us', sector = '', minCap, count = 12 } = {}) {
-    if (!this.hasEodhd()) throw new Error('Die Aktiensuche braucht deinen EODHD-Key (Einstellungen → Datenquellen).');
+    if (!this.hasEodhd()) throw new Error('Die Aktiensuche braucht deinen EODHD-Key (Einstellungen → EODHD).');
     if (this.status.ideas?.running) throw new Error('Es läuft schon eine Suche.');
     const P = PRESETS.find((p) => p.id === preset) || PRESETS[0], M = MARKETS[market] || MARKETS.us;
     const call = this.eod();
