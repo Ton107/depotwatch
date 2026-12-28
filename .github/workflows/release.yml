@@ -23,15 +23,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Intel on purpose: GitHub often has no free Apple silicon runner and then cancels the job
-          # after 15 minutes. Both versions (arm64 and x64) are built here all the same.
+          # GitHub often has no free Mac and then cancels the job after 15 minutes. The first try asks
+          # for an Intel Mac, every second one (see release-retry.yml) for one with an Apple chip: two
+          # queues, better chances. Both versions (arm64 and x64) are built on either.
           - os: macos-15-intel
             target: --mac
           - os: windows-latest
             target: --win
           - os: ubuntu-latest
             target: --linux
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.target == '--mac' && (github.run_attempt == 2 || github.run_attempt == 4) && 'macos-15' || matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
