@@ -63,7 +63,17 @@ class TrayController {
     return { pct: p.dayPct, abs: p.dayAbs };
   }
 
+  /** Between two states: only the title moves with the live prices (the menu stays as it is). */
+  live(totals) {
+    const s = this.last;
+    if (!s || !this.tray || process.platform !== 'darwin' || (s.settings.tray?.period || 'day') !== 'day') return;
+    const mode = s.settings.tray?.mode || 'both';
+    if (mode === 'off' || mode === 'icon' || !(s.totals.positions > 0)) return;
+    this.tray.setTitle(`${totals.dayAbs >= 0 ? '▲' : '▼'} ${mode === 'abs' ? money(totals.dayAbs, s.base) : pct(totals.dayPct) + (mode === 'both' ? ' · ' + money(totals.dayAbs, s.base) : '')}`, { fontType: 'monospacedDigit' });
+  }
+
   update(s) {
+    this.last = s;
     const mode = s.settings.tray?.mode || 'both';
     if (mode === 'off') { this.destroy(); return; }
     if (!this.tray) {

@@ -19,6 +19,9 @@ const METHODS = [
   'distributeSavings', 'rebalancePlan', 'riskReport', 'behaviorReport', 'monthlyReturns', 'contributions', 'chartEvents', 'chartOverlay', 'eventHeadlines', 'decisionCheck', 'saveDecision',
   'previewTranches', 'savePlan', 'deletePlan', 'weeklyReview', 'reportData', 'exportReport', 'reportReady',
   'devilsAdvocate', 'testConnections',
+  'company', 'companyLook', 'companyTable', 'companyLoadAll', 'companyExtras', 'companyAssume', 'companyAnalyse', 'companyAsk', 'companyCompare', 'analysisById',
+  'deleteAnalysis', 'deleteQuestion', 'setCriteria', 'lookThrough', 'journalFacts', 'journalWrite', 'journalCompare', 'updateJournal', 'depotCheck', 'claudeJobs',
+  'claudeCancel', 'claudeOptions', 'candles', 'ideasInfo', 'ideasSearch', 'macro', 'macroBrief', 'checkEodhd', 'liveInfo',
 ];
 
 const api = {};
@@ -27,6 +30,12 @@ api.onState = (cb) => {
   const fn = (_e, s) => cb(s);
   ipcRenderer.on('state', fn);
   return () => ipcRenderer.removeListener('state', fn);
+};
+/** Prices of the live stream between two states: only the numbers that moved. */
+api.onLive = (cb) => {
+  const fn = (_e, p) => cb(p);
+  ipcRenderer.on('live', fn);
+  return () => ipcRenderer.removeListener('live', fn);
 };
 api.onNavigate = (cb) => {
   const fn = (_e, route) => cb(route);

@@ -9,6 +9,8 @@
  * the key, counts the calls against the limits and throws ProviderError on limits.
  */
 
+const eodhd = require('./eodhd');
+
 class ProviderError extends Error {
   /** @param {'limit'|'auth'|'unsupported'|'other'} kind */
   constructor(message, kind = 'other', { until } = {}) { super(message); this.kind = kind; this.until = until; }
@@ -48,8 +50,6 @@ function quarters(rows) {
   return { list: out.slice(0, 8), revenueGrowthTtm: ttm, grossMarginTtm: gp, revenueGrowthQ: out[0]?.revenueYoY };
 }
 
-// Yahoo suffix -> EODHD exchange code
-const EODHD_EX = { DE: 'XETRA', F: 'F', L: 'LSE', PA: 'PA', AS: 'AS', MI: 'MI', MC: 'MC', SW: 'SW', CO: 'CO', OL: 'OL', HE: 'HE', ST: 'ST', TO: 'TO', HK: 'HK', VI: 'VI', BR: 'BR', LS: 'LS', IR: 'IR' };
 // Yahoo suffix -> Alpha Vantage suffix
 const AV_EX = { DE: 'DEX', L: 'LON', TO: 'TRT' };
 
@@ -153,17 +153,12 @@ const PROVIDERS = {
     name: 'EODHD',
     signup: 'https://eodhd.com/register',
     pricing: 'https://eodhd.com/pricing',
-    info: 'Weltweit, auch deutsche und europäische Aktien. Fundamentaldaten gibt es ab dem Fundamentals-Tarif; kostenlos nur 20 Abrufe pro Tag, und eine Abfrage kostet 10.',
+    info: 'Die breiteste Quelle: weltweite Geschäftszahlen über viele Jahre, Livekurse, Nachrichten mit Text, Insider, Aktiensuche, Zinsen. Der Tarif All-In-One schaltet alles frei. Kostenlos sind nur 20 Abrufe am Tag ohne Geschäftszahlen.',
     defaults: { perDay: 20, perMinute: 0 },
     perStock: 10,
-    symbol(y) {
-      const { code, sfx } = split(y);
-      if (!sfx) return `${code}.US`;
-      return EODHD_EX[sfx] ? `${code}.${EODHD_EX[sfx]}` : null;
-    },
+    symbol(y) { const r = eodhd.resolve(y); return r?.kind === 'stock' ? r.code : null; },
     async fundamentals(sym, call) {
-      const filter = 'General,Highlights,Valuation,Earnings,Financials::Income_Statement::quarterly';
-      const j = await call(`https://eodhd.com/api/fundamentals/${enc(sym)}?fmt=json&filter=${enc(filter)}`, { cost: 10, keyParam: 'api_token' });
+      const j = await eodhd.raw(sym, call);
       if (!j || typeof j !== 'object' || (!j.Highlights && !j.General)) throw new ProviderError('keine Kennzahlen zu diesem Wert', 'unsupported');
       const H = j.Highlights || {}, V = j.Valuation || {}, G = j.General || {};
       const incQ = j['Financials::Income_Statement::quarterly'] || j.Financials?.Income_Statement?.quarterly || {};
@@ -172,9 +167,11 @@ const PROVIDERS = {
       const qs = quarters(rows);
       const hist = Object.values(j.Earnings?.History || {}).map((x) => ({ end: time(x.date), eps: num(x.epsActual), epsEst: num(x.epsEstimate), surprisePct: num(x.surprisePercent) }))
         .filter((x) => Number.isFinite(x.eps)).sort((a, b) => (b.end || 0) - (a.end || 0)).slice(0, 8);
-      const trend = Object.values(j.Earnings?.Trend || {});
-      const t0 = trend.find((t) => t.period === '0q');
-      const t0y = trend.find((t) => t.period === '0y');
+      const T = j.Earnings?.Trend || {};
+      const trend = T.Quarterly || T.Annual ? [...Object.values(T.Quarterly || {}), ...Object.values(T.Annual || {})] : Object.values(T);
+      const last = rows[0]?.end || 0;
+      const t0 = trend.find((t) => t.period === '0q' && time(t.date) > last) || trend.find((t) => t.period === '0q');
+      const t0y = trend.find((t) => t.period === '0y' && time(t.date) > last) || trend.find((t) => t.period === '0y');
       return {
         source: 'EODHD', currency: G.CurrencyCode || undefined, sector: G.Sector || G.GicSector || '', industry: G.Industry || '', website: G.WebURL || '',
         m: {
@@ -190,8 +187,7 @@ const PROVIDERS = {
     },
     /** The provider's own count: calls today and the daily limit. */
     async usage(call) {
-      const j = await call('https://eodhd.com/api/user?fmt=json', { cost: 0, keyParam: 'api_token' });
-      return { used: num(j?.apiRequests), limit: num(j?.dailyRateLimit) };
+      return eodhd.user(call);
     },
   },
 
@@ -232,7 +228,7 @@ const PROVIDERS = {
   },
 };
 
-const ORDER = ['finnhub', 'fmp', 'eodhd', 'alphavantage'];
+const ORDER = ['eodhd', 'finnhub', 'fmp', 'alphavantage'];
 
 /**
  * Reads a provider's answer: JSON, or a ProviderError for limits, a refused key or a value

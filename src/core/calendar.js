@@ -94,6 +94,23 @@ function fromForexFactory(arr) {
   return dedupe(out);
 }
 
+/**
+ * EODHD's economic events -> calendar entries. The source has no importance, so well-known
+ * releases are sorted by name: 3 = moves markets, 2 = worth knowing (US and euro area only).
+ */
+const BIG = /rate decision|deposit facility|non ?-?farm payrolls|^(core )?(cpi|inflation rate)|core pce|^gdp growth rate|^gdp\b|ism (manufacturing|services|non-manufacturing)|fomc (minutes|economic projections)/i;
+const MEDIUM = /unemployment rate|\bppi\b|producer price|pce price|retail sales|consumer confidence|consumer sentiment|jobless claims|durable goods|industrial production|zew economic|ifo business climate|(manufacturing|services|composite) pmi|jolts|adp employment|average hourly earnings|housing starts/i;
+function fromEodhd(rows, { countries = ['US', 'EU', 'DE', 'JP', 'GB', 'CN'] } = {}) {
+  const PER = { yoy: 'YoY', mom: 'MoM', qoq: 'QoQ' }, out = [], show = (v) => (Number.isFinite(v) ? String(v) : '');
+  for (const x of rows || []) {
+    const country = x.country === 'UK' ? 'GB' : x.country, title = `${x.type || ''}${PER[x.comparison] ? ' ' + PER[x.comparison] : ''}`;
+    if (!countries.includes(country) || !Number.isFinite(x.at)) continue;
+    const importance = BIG.test(x.type) ? 3 : MEDIUM.test(x.type) && ['US', 'EU'].includes(country) ? 2 : 0;
+    if (!importance) continue;
+    out.push({ id: `eod-${country}-${title}-${x.at}`, kind: 'macro', ts: x.at, day: localDay(x.at), time: localTime(x.at), title: germanTitle(title).slice(0, 120), orig: title.slice(0, 120), region: country === 'GB' ? 'UK' : country, importance, forecast: show(x.estimate), previous: show(x.previous), actual: show(x.actual), note: '' });
+  }
+  return dedupe(out);
+}
 function earningsEntry(key, name, ms) {
   return {
     id: `earn-${key}-${localDay(ms)}`, kind: 'earnings', key, ts: ms, day: localDay(ms), time: '',
@@ -206,4 +223,4 @@ function toIcs(events, { appName = 'Depotwatch' } = {}) {
   return lines.join('\r\n') + '\r\n';
 }
 
-module.exports = { germanTitle, fromTradingView, fromForexFactory, earningsEntry, upcoming, nextImportant, toIcs, localDay, localTime, REGION_NAME, TOP_MACRO, TOP_DEFAULT, rankEvents, byLevel };
+module.exports = { germanTitle, fromTradingView, fromForexFactory, fromEodhd, earningsEntry, upcoming, nextImportant, toIcs, localDay, localTime, REGION_NAME, TOP_MACRO, TOP_DEFAULT, rankEvents, byLevel };

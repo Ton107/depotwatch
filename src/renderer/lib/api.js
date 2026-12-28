@@ -10,12 +10,14 @@ function httpApi() {
     return j.result;
   };
   const api = new Proxy({}, { get: (_t, m) => (m === 'then' ? undefined : (...a) => call(m, ...a)) });
-  const listeners = [];
+  const listeners = [], live = [];
   const es = new EventSource('/events');
   es.addEventListener('state', (e) => { const s = JSON.parse(e.data); listeners.forEach((cb) => cb(s)); });
+  es.addEventListener('live', (e) => { const p = JSON.parse(e.data); live.forEach((cb) => cb(p)); });
   return new Proxy(api, {
     get(t, m) {
       if (m === 'onState') return (cb) => { listeners.push(cb); return () => {}; };
+      if (m === 'onLive') return (cb) => { live.push(cb); return () => {}; };
       if (m === 'onNavigate') return () => () => {};
       if (m === 'platform') return 'demo';
       if (m === 'demo') return true;

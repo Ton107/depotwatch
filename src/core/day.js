@@ -9,7 +9,7 @@
  */
 const { major, fxPair } = require('./fx');
 
-const STEP = 5 * 60e3;
+const STEP = 60e3; // one minute
 
 function startOfDay(now = Date.now()) { const d = new Date(now); d.setHours(0, 0, 0, 0); return d.getTime(); }
 /** Next local midnight (23 or 25 hours later when the clocks change). */
@@ -84,11 +84,11 @@ function dayPosition(pos, quote, base, fxQuote, mid) {
   };
 }
 
-/** Every five minutes from midnight to now. */
+/** Every minute from midnight to now. */
 function dayTimes(now, mid) {
   const out = [];
   for (let t = mid; t < now; t += STEP) out.push(t);
-  if (!out.length || now - out[out.length - 1] < 60e3 && out.length > 1) out.pop();
+  if (!out.length || now - out[out.length - 1] < 30e3 && out.length > 1) out.pop();
   out.push(now);
   return out.length > 1 ? out : [mid, Math.max(now, mid + 1)];
 }

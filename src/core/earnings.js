@@ -67,6 +67,16 @@ function fromYahoo(res, now = Date.now()) {
 }
 
 /** Newer values win; values that the new source does not have are kept. */
+/** EODHD's calendar: all known report days of a company, oldest first (services/eodhd.js). */
+function fromEodhd(list, now = Date.now()) {
+  const rows = (list || []).map((x) => ({ ...x, at: Date.parse(`${x.day}T${/Börsenstart/.test(x.when) ? '12' : '20'}:00:00Z`) })).filter((x) => Number.isFinite(x.at));
+  const next = rows.find((x) => x.at >= now - 12 * 3600e3 && !Number.isFinite(x.actual)), done = rows.filter((x) => x.at < now && Number.isFinite(x.actual)), last = done[done.length - 1];
+  if (!next && !last) return null;
+  const r = { next: next?.at, last: last?.at, epsEst: num(next?.estimate), epsActual: num(last?.actual), epsEstLast: num(last?.estimate), currency: last?.currency || next?.currency || undefined, source: 'EODHD', past: done.slice(-12).map((x) => x.at) };
+  r.epsSurprisePct = surprise(r.epsActual, r.epsEstLast);
+  return r;
+}
+
 function merge(old, fresh, now = Date.now()) {
   if (!fresh) return old || null;
   const out = { ...(old || {}) };
@@ -105,4 +115,4 @@ function earningsEvent({ key, symbol, name, ms, record, watch = false, manual = 
   };
 }
 
-module.exports = { TV_DATES, TV_FIGURES, fromTradingView, fromYahoo, merge, reviewDue, earningsEvent, surprise };
+module.exports = { TV_DATES, TV_FIGURES, fromTradingView, fromYahoo, fromEodhd, merge, reviewDue, earningsEvent, surprise };

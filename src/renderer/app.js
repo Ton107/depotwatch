@@ -19,24 +19,35 @@ import * as settings from './views/settings.js';
 import * as week from './views/week.js';
 import * as setup from './views/setup.js';
 import * as report from './views/report.js';
+import * as company from './views/company.js';
+import * as companies from './views/companies.js';
+import * as ideas from './views/ideas.js';
+import * as macro from './views/macro.js';
+import { setFigures } from './lib/figures.js';
+import { applyLive, stateLive } from './lib/live.js';
 
-const VIEWS = { overview, position, radar, calendar, watchlist, analysis, allocation, taxes, journal, data, settings, week, setup, report };
+const VIEWS = { overview, position, radar, calendar, watchlist, analysis, allocation, taxes, journal, data, settings, week, setup, report, company, companies, ideas, macro };
 const NAV = [
   ['overview', 'Übersicht'],
   ['week', 'Wochenrückblick'],
   ['analysis', 'Analyse'],
   ['allocation', 'Zielaufteilung'],
   ['taxes', 'Steuern & Erträge'],
-  ['radar', 'Radar'],
-  ['calendar', 'Kalender'],
+  ['companies', 'Fundamental'],
+  ['ideas', 'Ideen'],
   ['watchlist', 'Watchlist'],
   ['journal', 'Thesen & Journal'],
+  ['radar', 'Radar'],
+  ['calendar', 'Kalender'],
+  ['macro', 'Makro'],
   ['data', 'Daten & Import'],
   ['settings', 'Einstellungen'],
 ];
 /** Section headings in the sidebar, before the page they start with. */
-const NAV_GROUPS = { analysis: 'Depot', radar: 'Beobachten', journal: 'Entscheiden', data: 'Verwaltung' };
-const TITLES = { ...Object.fromEntries(NAV), position: 'Position', setup: 'Einrichtung', report: 'Jahresbericht' };
+const NAV_GROUPS = { analysis: 'Depot', companies: 'Unternehmen', radar: 'Beobachten', data: 'Verwaltung' };
+/** ⌘1 to ⌘9 stay what they were, whatever the order of the sidebar is. */
+const KEYS = ['overview', 'week', 'analysis', 'allocation', 'taxes', 'radar', 'calendar', 'watchlist', 'journal'];
+const TITLES = { ...Object.fromEntries(NAV), position: 'Position', company: 'Aktie', setup: 'Einrichtung', report: 'Jahresbericht' };
 
 const side = document.getElementById('side');
 const main = document.getElementById('main');
@@ -53,12 +64,12 @@ if (PRINT) document.body.classList.add('print');
 
 function parseHash() {
   const raw = decodeURIComponent(location.hash.replace(/^#\/?/, '')).split('?')[0];
-  const [view, key] = raw.split('/');
-  return { view: VIEWS[view] ? view : 'overview', key: key || null };
+  const [view, key, sub] = raw.split('/');
+  return { view: VIEWS[view] ? view : 'overview', key: key || null, sub: sub || null };
 }
 
 export function go(view, key) {
-  const hash = '#/' + view + (key ? '/' + encodeURIComponent(key) : '');
+  const hash = '#/' + view + (key ? '/' + String(key).split('/').map(encodeURIComponent).join('/') : '');
   if (location.hash === hash) { route = parseHash(); render(true); } else location.hash = hash;
 }
 
@@ -132,19 +143,19 @@ function renderSide() {
     journal: reviews ? [reviews, ''] : null,
     allocation: outside ? [outside, 'soft'] : null,
   };
-  const active = route.view === 'position' ? 'overview' : route.view;
+  const active = route.view === 'position' ? 'overview' : route.view === 'company' ? (s.watchlist.some((w) => `W:${w.symbol}` === route.key) ? 'watchlist' : 'companies') : route.view;
   clear(side).append(
     h('div', { class: 'brand' }, h('img', { src: 'icon.png', alt: '' }), h('b', null, 'Depotwatch')),
     !s.empty ? h('div', { class: 'side-kpi' },
-      h('div', { class: 'v' }, money(t.value, s.base, { decimals: 0 })),
-      h('div', { class: 'd ' + cls(t.dayAbs) }, `${pct(t.dayPct)} · ${money(t.dayAbs, s.base, { sign: true, decimals: 0 })} heute`)) : null,
+      h('div', { class: 'v', 'data-live': 't:value0' }, money(t.value, s.base, { decimals: 0 })),
+      h('div', { class: 'd ' + cls(t.dayAbs), 'data-live': 't:day' }, `${pct(t.dayPct)} · ${money(t.dayAbs, s.base, { sign: true, decimals: 0 })} heute`)) : '',
     h('button', { class: 'search-btn', type: 'button', onclick: () => openPalette(ctx, NAV) }, icon('search'), h('span', null, 'Suchen'), h('span', { class: 'kbd' }, api.platform === 'darwin' ? '⌘K' : 'Strg K')),
     h('nav', { class: 'menu' }, NAV.map(([v, label]) => [
       NAV_GROUPS[v] ? h('div', { class: 'menu-group' }, NAV_GROUPS[v]) : null,
       h('button', { type: 'button', 'aria-current': v === active ? 'page' : null, onclick: () => go(v) },
         icon(v), label, badges[v] ? h('span', { class: 'badge ' + badges[v][1] }, String(badges[v][0])) : null)])),
     h('div', { class: 'side-foot' },
-      h('div', null, s.status.quotes.at ? `Kurse ${ago(s.status.quotes.at)}` : 'Noch keine Kurse', s.status.quotes.msg ? h('div', { class: 'down' }, s.status.quotes.msg) : null),
+      h('div', null, s.live?.active && s.live.some ? [h('i', { class: 'live-dot', 'aria-hidden': 'true' }), 'Kurse live'] : s.status.quotes.at ? `Kurse ${ago(s.status.quotes.at)}` : 'Noch keine Kurse', s.status.quotes.msg ? h('div', { class: 'down' }, s.status.quotes.msg) : null),
       h('div', null, h('button', { class: 'btn small', type: 'button', onclick: async () => { await attempt(() => api.refresh(), 'Aktualisiert'); invalidateCharts(); } }, icon('refresh'), 'Aktualisieren')),
       updateButton(s, ctx),
       api.demo ? h('div', { class: 'tag warn' }, 'Demo mit erfundenen Daten') : null),
@@ -157,8 +168,8 @@ window.addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(ctx, NAV); return; }
   if (mod && /^[1-9]$/.test(e.key) && !e.altKey && !e.shiftKey) {
-    const n = NAV[Number(e.key) - 1];
-    if (n) { e.preventDefault(); go(n[0]); }
+    const n = KEYS[Number(e.key) - 1];
+    if (n) { e.preventDefault(); go(n); }
   }
 });
 
@@ -170,12 +181,15 @@ api.onState((s) => {
   state = s;
   render();
 });
+// live prices only change numbers that are on screen; the page is not built again
+api.onLive?.((patch) => { if (state) { stateLive(state, patch); applyLive(state, patch); } });
 api.onNavigate((r) => { if (r?.view) go(r.view, r.key); });
 document.getElementById('dialog')?.addEventListener('close', () => { if (pending) setTimeout(() => render(true), 30); });
 
 (async () => {
   try {
     [state, meta] = await Promise.all([api.getState(), api.meta().catch(() => null)]);
+    setFigures(meta?.figures);
     lastCharts = '';
     render(true);
   } catch (e) {

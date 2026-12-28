@@ -14,6 +14,7 @@ const services = require('../services');
 const { makeTranches } = require('../core/tranches');
 const { QUESTIONS, PROFILES } = require('../core/targets');
 const { CLASSES } = require('../core/risk');
+const { figureMeta } = require('../core/quality');
 
 const RENDERER = path.join(__dirname, '..', 'renderer');
 const ASSETS = path.join(__dirname, '..', '..', 'assets');
@@ -34,8 +35,8 @@ const timers = [];
 // ------------------------------------------------------------------ window
 function createWindow() {
   win = new BrowserWindow({
-    width: 1240,
-    height: 840,
+    width: 1360,
+    height: 900,
     minWidth: 920,
     minHeight: 620,
     show: false,
@@ -106,6 +107,13 @@ function pushState() {
       app.dock.setBadge(n ? String(n) : '');
     }
   }, 150);
+}
+
+// Prices of the live stream: the window gets the few numbers that moved, the menu bar its title.
+let trayAt = 0;
+function pushLive(patch) {
+  if (win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) win.webContents.send('live', patch);
+  if (Date.now() - trayAt > 5000) { trayAt = Date.now(); tray.live(patch.totals); }
 }
 
 function notify(title, body, opts = {}) {
@@ -227,8 +235,12 @@ async function dailyJobs() {
 }
 
 async function startup() {
+  if (engine.hasEodhd()) await engine.eodPlan();
   await engine.resolveSymbols().catch(() => {});
+  engine.adoptWatched();
   await engine.refreshQuotes().catch(() => {});
+  engine.providerUsage().catch(() => {}); // the provider's own count and limit
+  engine.liveSync();
   engine.autoDomains().catch(() => {});
   setTimeout(dailyJobs, 4000);
 }
@@ -325,7 +337,7 @@ const API = {
   openExternal: (url) => { if (/^https?:\/\//i.test(String(url))) shell.openExternal(String(url)); return true; },
   showDataFolder: () => { shell.openPath(path.join(app.getPath('userData'), 'data')); return true; },
   appInfo: () => ({ version: app.getVersion(), electron: process.versions.electron, platform: process.platform, dataDir: path.join(app.getPath('userData'), 'data'), keychain: secrets.available(), downloads: app.getPath('downloads') }),
-  meta: () => ({ questions: QUESTIONS, profiles: PROFILES, classes: CLASSES }),
+  meta: () => ({ questions: QUESTIONS, profiles: PROFILES, classes: CLASSES, figures: figureMeta() }),
   refreshEarnings: () => engine.refreshEarnings({ force: true }),
   setEarningsDate: (symbol, day) => engine.setEarningsDate(String(symbol || ''), day || null),
   earningsReaction: (key) => engine.earningsReaction(key),
@@ -355,6 +367,36 @@ const API = {
   reportReady: () => { reportReady?.(); return true; },
   devilsAdvocate: (key) => engine.devilsAdvocate(key),
   testConnections: () => engine.testConnections(),
+  // companies, Claude, ideas, macro
+  company: (id, o) => engine.company(String(id || ''), o || {}),
+  companyLook: (o) => engine.companyLook(o || {}),
+  companyTable: () => engine.companyTable(),
+  companyLoadAll: (o) => engine.companyLoadAll(o || {}),
+  companyExtras: (id, o) => engine.companyExtras(String(id || ''), { force: Boolean(o?.force) }),
+  companyAssume: (id, p) => engine.companyAssume(String(id || ''), p || {}),
+  companyAnalyse: (id, o) => engine.companyAnalyse(String(id || ''), o || {}),
+  companyAsk: (id, q, o) => engine.companyAsk(String(id || ''), q, o || {}),
+  companyCompare: (ids, o) => engine.companyCompare(ids, o || {}),
+  analysisById: (id, a) => engine.analysisById(String(id || ''), a),
+  deleteAnalysis: (id, a) => engine.deleteAnalysis(String(id || ''), a),
+  deleteQuestion: (id, at) => engine.deleteQuestion(String(id || ''), at),
+  setCriteria: (l) => engine.setCriteria(l),
+  lookThrough: () => engine.lookThrough(),
+  journalFacts: (id) => engine.journalFacts(String(id || '')),
+  journalWrite: (id, o) => engine.journalWrite(String(id || ''), o || {}),
+  journalCompare: (id) => engine.journalCompare(String(id || '')),
+  updateJournal: (id, p) => engine.updateJournal(String(id || ''), p || {}),
+  depotCheck: (o) => engine.depotCheck(o || {}),
+  claudeJobs: () => engine.claudeJobs(),
+  claudeCancel: (id) => engine.claudeCancel(id),
+  claudeOptions: () => engine.claudeOptions(),
+  candles: (o) => engine.candles({ symbol: String(o?.symbol || ''), interval: o?.interval }),
+  ideasInfo: () => engine.ideasInfo(),
+  ideasSearch: (q) => engine.ideasSearch(q || {}),
+  macro: (o) => engine.macro(o || {}),
+  macroBrief: (o) => engine.macroBrief(o || {}),
+  checkEodhd: () => engine.checkEodhd(),
+  liveInfo: () => engine.liveInfo(),
 };
 
 ipcMain.handle('api', async (event, method, ...args) => {
@@ -381,6 +423,7 @@ app.whenReady().then(() => {
   secrets = new Secrets(app.getPath('userData'), safeStorage);
   engine = new Engine({ store, services, secrets, notify });
   engine.on('change', pushState);
+  engine.on('live', pushLive);
   engine.on('settings', (s, before) => { applySettings(s, before); pushState(); });
 
   tray = new TrayController({
@@ -406,11 +449,11 @@ app.whenReady().then(() => {
   pushState();
   // load a saved API key before the first radar run, then start
   secrets.init().catch(() => {}).finally(() => { engine.changed(); startup(); setupDownloadsWatcher(); });
-  powerMonitor.on('resume', () => { engine.refreshQuotes().catch(() => {}); setTimeout(dailyJobs, 5000); });
+  powerMonitor.on('resume', () => { engine.live?.kick(); engine.refreshQuotes().catch(() => {}); setTimeout(dailyJobs, 5000); });
 });
 
 app.on('activate', () => openWindow());
-app.on('before-quit', () => { quitting = true; engine?.store.flushAll(); });
+app.on('before-quit', () => { quitting = true; engine?.live?.stop(); engine?.store.flushAll(); });
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin' && !tray?.tray) app.quit();
 });

@@ -5,18 +5,19 @@ const NF = { 0: nf(0, 0), 2: nf(2, 2), p: nf(2, 2), q: nf(0, 6), x: nf(0, 4) };
 
 export const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 export const cls = (v) => (!isNum(v) || Math.abs(v) < 1e-9 ? '' : v > 0 ? 'up' : 'down');
-const sgn = (v) => (v > 0 ? '+' : v < 0 ? '−' : '±');
+/** Sign of a number shown with d decimals: what rounds to zero has none ("±0", never "−0"). */
+const sgn = (v, d = 2) => (Math.abs(v) < 0.5 * 10 ** -d ? '±' : v > 0 ? '+' : '−');
 
 export function money(v, cur = 'EUR', { sign = false, decimals } = {}) {
   if (!isNum(v)) return '–';
   const d = decimals ?? (Math.abs(v) >= 10000 ? 0 : 2);
   const s = (d === 0 ? NF[0] : NF[2]).format(Math.abs(v));
-  return `${sign ? sgn(v) : v < 0 ? '−' : ''}${s} ${SYM[cur] || cur}`;
+  return `${sign ? sgn(v, d === 0 ? 0 : 2) : v < 0 ? '−' : ''}${s} ${SYM[cur] || cur}`;
 }
 
 export function pct(v, { sign = true, decimals = 2 } = {}) {
   if (!isNum(v)) return '–';
-  return `${sign ? sgn(v) : v < 0 ? '−' : ''}${nf(decimals, decimals).format(Math.abs(v))} %`;
+  return `${sign ? sgn(v, decimals) : v < 0 ? '−' : ''}${nf(decimals, decimals).format(Math.abs(v))} %`;
 }
 
 export function num(v, max = 4) {

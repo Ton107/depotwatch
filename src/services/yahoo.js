@@ -31,6 +31,8 @@ function parseChart(json) {
   });
   const price = Number(m.regularMarketPrice);
   const prev = Number(m.chartPreviousClose ?? m.previousClose);
+  const splits = Object.values(res.events?.splits || {}).map((x) => [new Date((Number(x.date) + offset) * 1000).toISOString().slice(0, 10), Number(x.numerator) / Number(x.denominator)])
+    .filter(([, f]) => Number.isFinite(f) && f > 0 && f !== 1).sort((a, b) => a[0].localeCompare(b[0]));
   return {
     symbol: m.symbol,
     // keep the case: Yahoo uses "GBp" / "ZAc" / "ILA" for prices in minor units
@@ -43,6 +45,7 @@ function parseChart(json) {
     time: (Number(m.regularMarketTime) || 0) * 1000,
     gmtoffset: offset,
     points,
+    splits,
   };
 }
 
@@ -60,7 +63,52 @@ async function daily(symbol, fromDay) {
   const c = parseChart(await getFromAnyHost(p, { timeout: 20000 }));
   const byDay = new Map();
   for (const [ms, close] of c.points) byDay.set(new Date(ms + c.gmtoffset * 1000).toISOString().slice(0, 10), close);
-  return { currency: c.currency, series: [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0])) };
+  return { currency: c.currency, series: [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0])), splits: c.splits };
+}
+
+/**
+ * Open, high, low, close and volume, adjusted for splits.
+ * @param {{from?:string, range?:string, interval?:string}} o  daily bars since a day, or a range with an interval
+ */
+async function bars(symbol, { from, range, interval = '1d' } = {}) {
+  const span = from ? `period1=${Math.floor(Date.parse(from + 'T00:00:00Z') / 1000)}&period2=${Math.floor(Date.now() / 1000) + 86400}` : `range=${range}`;
+  const j = await getFromAnyHost(`/v8/finance/chart/${encodeURIComponent(symbol)}?${span}&interval=${interval}&includePrePost=false&events=split`, { timeout: 20000 });
+  const res = j?.chart?.result?.[0];
+  if (!res?.meta) throw new HttpError(j?.chart?.error?.description || 'Keine Kursdaten', 404);
+  const q = res.indicators?.quote?.[0] || {};
+  const offset = (Number(res.meta.gmtoffset) || 0) * 1000, daily = interval === '1d';
+  const ok = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+  const out = [];
+  (res.timestamp || []).forEach((t, i) => {
+    const c = q.close?.[i];
+    if (!ok(c)) return;
+    const o = ok(q.open?.[i]) ? q.open[i] : c;
+    // daily bars carry their calendar day, short ones the real time
+    const at = daily ? Date.parse(new Date(t * 1000 + offset).toISOString().slice(0, 10) + 'T00:00:00Z') : t * 1000;
+    out.push({ t: at, o, h: ok(q.high?.[i]) ? q.high[i] : Math.max(o, c), l: ok(q.low?.[i]) ? q.low[i] : Math.min(o, c), c, v: Number(q.volume?.[i]) || 0 });
+  });
+  return { currency: String(res.meta.currency || 'EUR'), bars: out };
+}
+
+/** Annual and quarterly accounts (four years, five quarters) from the fundamentals time series. */
+async function accounts(symbol) {
+  const { YAHOO_TYPES } = require('../core/company');
+  const p2 = Math.floor(Date.now() / 1000);
+  const get = async (period) => {
+    const types = YAHOO_TYPES.map((t) => period + t).join(',');
+    const path = `/ws/fundamentals-timeseries/v1/finance/timeseries/${encodeURIComponent(symbol)}?symbol=${encodeURIComponent(symbol)}&type=${types}&period1=946684800&period2=${p2}`;
+    let err;
+    for (const h of [...HOSTS].reverse()) {
+      try {
+        const r = await request(h + path, { cookies: true, timeout: 20000 });
+        if (r.ok) return JSON.parse(r.data);
+        err = new HttpError(`HTTP ${r.status}`, r.status);
+      } catch (e) { err = e; }
+    }
+    throw err;
+  };
+  const [a, q] = await Promise.all([get('annual'), get('quarterly').catch(() => null)]);
+  return [a, q];
 }
 
 /** Symbol search: ISIN, name or ticker. */
@@ -127,4 +175,4 @@ async function fundamentals(symbol) {
   return JSON.parse(r.data)?.quoteSummary?.result?.[0] || null;
 }
 
-module.exports = { chart, daily, search, nextEarnings, earningsInfo, profile, fundamentals, parseChart };
+module.exports = { chart, daily, bars, accounts, search, nextEarnings, earningsInfo, profile, fundamentals, parseChart };

@@ -5,6 +5,9 @@
  */
 const { pool } = require('../services/http');
 const { PHASES } = require('../core/phases');
+const fakeEodhd = require('./fake-eodhd');
+const E = require('../services/eodhd');
+const { FakeSocket, stream } = require('./fake-live');
 
 function seeded(str) {
   let h = 2166136261;
@@ -35,6 +38,11 @@ const BY_SYMBOL = Object.fromEntries([
   ...Object.values(UNIVERSE).map((u) => [u.symbol, u]),
   ...Object.entries(EXTRA).map(([s, u]) => [s, { symbol: s, ...u }]),
 ]);
+for (const [code, f] of Object.entries(fakeEodhd.FIRMS)) if (f.price) BY_SYMBOL[code.replace('.US', '')] = { symbol: code.replace('.US', ''), name: f.name, price: f.price, cur: f.cur, type: 'EQUITY', vol: 0.03, beta: 1.1 };
+Object.assign(BY_SYMBOL, {
+  '^VIX': { symbol: '^VIX', name: 'VIX', price: 17.4, cur: 'USD', vol: 0.09, beta: -2 }, 'GC=F': { symbol: 'GC=F', name: 'Gold', price: 3890, cur: 'USD', vol: 0.016, beta: 0 }, 'BZ=F': { symbol: 'BZ=F', name: 'Brent', price: 66.2, cur: 'USD', vol: 0.03, beta: 0.3 },
+  '^TNX': { symbol: '^TNX', name: 'US 10Y', price: 4.12, cur: 'USD', vol: 0.02, beta: 0 }, '^TYX': { symbol: '^TYX', name: 'US 30Y', price: 4.79, cur: 'USD', vol: 0.016, beta: 0 },
+});
 const info = (s) => BY_SYMBOL[s] || { symbol: s, name: s, price: 50, cur: 'EUR', vol: 0.027, beta: 1 };
 
 /** One market move per day that all stocks share, so beta and correlation look like real data. */
@@ -108,7 +116,33 @@ function dailySeries(symbol, fromDay) {
     const shock = common + (rnd() - 0.5) * 2 * own + earningsJump(symbol, days[i]);
     p = p / (1 + drift + shock);
   }
-  return out;
+  return anchored(symbol, out);
+}
+
+/**
+ * Prices of the invented companies follow their invented earnings over the years: older closes are
+ * pulled towards earnings times a wandering multiple, the last 13 months stay as they are.
+ */
+const nodes = new Map();
+function anchored(symbol, rows) {
+  const code = E.codeOf(symbol), f = code && fakeEodhd.FIRMS[code];
+  if (!f || rows.length < 300) return rows;
+  if (!nodes.has(code)) {
+    const j = fakeEodhd.fundamentals(code), r = seeded(code + ':pe');
+    nodes.set(code, Object.values(j.Financials.Income_Statement.yearly).slice(1).map((y) => { const sh = Number(j.Financials.Balance_Sheet.yearly[y.date].commonStockSharesOutstanding); return [Date.parse(y.date) + 60 * 864e5, (Number(y.netIncome) / sh) * f.pe * (0.72 + r() * 0.75)]; }).filter(([, v]) => v > 0));
+  }
+  const close = (t) => { const d = new Date(t).toISOString().slice(0, 10); let v; for (const [day, c] of rows) { if (day > d) break; v = c; } return v; };
+  const cut = Date.now() - 400 * 864e5;
+  const fix = [[cut, 0], ...nodes.get(code).filter(([t]) => t < cut - 60 * 864e5).map(([t, v]) => { const c = close(t); return c ? [t, Math.log(v / c)] : null; }).filter(Boolean)];
+  return rows.map(([day, c]) => {
+    const t = Date.parse(day);
+    if (t >= cut) return [day, c];
+    let k = 0;
+    while (k < fix.length - 1 && fix[k + 1][0] > t) k++;
+    const a = fix[k], b = fix[k + 1];
+    const m = b ? a[1] + (b[1] - a[1]) * ((a[0] - t) / (a[0] - b[0])) : a[1];
+    return [day, Math.round(c * Math.exp(m) * 1000) / 1000];
+  });
 }
 
 const roundClock = (symbol) => /=X$|-EUR$|-USD$/.test(symbol);
@@ -149,30 +183,87 @@ function intraday(symbol, range, interval = '5m') {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const splitCode = (code) => { const k = String(code).lastIndexOf('.'); return [code.slice(0, k), code.slice(k + 1)]; };
+
+/** Daily bars around the invented closes. */
+function fakeBars(symbol, from) {
+  const vol = info(symbol).vol || 0.02;
+  return dailySeries(symbol, from || '2016-01-01').map(([day, c], i, a) => {
+    const r = seeded(symbol + day), o = i ? a[i - 1][1] * (1 + (r() - 0.5) * vol * 0.4) : c;
+    return { t: Date.parse(day + 'T00:00:00Z'), o, h: Math.max(o, c) * (1 + r() * vol * 0.35), l: Math.min(o, c) * (1 - r() * vol * 0.35), c, v: Math.round(2e6 * (0.5 + r()) * (1 + Math.abs(c / o - 1) * 25)) };
+  });
+}
+/** Short bars from the invented intraday line. */
+function shortBars(symbol, interval) {
+  const step = interval === '1h' ? 3600e3 : interval === '5m' ? 300e3 : 60e3;
+  const pts = intraday(symbol, interval === '1m' ? '1d' : interval === '5m' ? '5d' : '1mo', interval === '1m' ? '1m' : '5m').points;
+  const out = [];
+  for (const [t, v] of pts) { const k = Math.floor(t / step) * step, l = out[out.length - 1]; if (l && l.t === k) { l.h = Math.max(l.h, v); l.l = Math.min(l.l, v); l.c = v; l.v += 900; } else out.push({ t: k, o: l ? l.c : v, h: Math.max(l ? l.c : v, v), l: Math.min(l ? l.c : v, v), c: v, v: 900 }); }
+  return out;
+}
+
+const rowsBack = (j, part, period, n) => Object.values(j.Financials[part][period]).sort((a, b) => b.date.localeCompare(a.date)).slice(0, n);
+const YAHOO_ACCOUNTS = {
+  TotalRevenue: ['Income_Statement', 'totalRevenue'], GrossProfit: ['Income_Statement', 'grossProfit'], OperatingIncome: ['Income_Statement', 'operatingIncome'], EBITDA: ['Income_Statement', 'ebitda'], NetIncome: ['Income_Statement', 'netIncome'], PretaxIncome: ['Income_Statement', 'incomeBeforeTax'], TaxProvision: ['Income_Statement', 'incomeTaxExpense'],
+  OperatingCashFlow: ['Cash_Flow', 'totalCashFromOperatingActivities'], CapitalExpenditure: ['Cash_Flow', 'capitalExpenditures'], CashCashEquivalentsAndShortTermInvestments: ['Balance_Sheet', 'cashAndShortTermInvestments'], TotalDebt: ['Balance_Sheet', 'shortLongTermDebtTotal'], StockholdersEquity: ['Balance_Sheet', 'totalStockholderEquity'], TotalAssets: ['Balance_Sheet', 'totalAssets'], OrdinarySharesNumber: ['Balance_Sheet', 'commonStockSharesOutstanding'],
+};
+/** The same accounts as tagged figures of the US securities regulator. */
+const SEC_FACTS = {
+  RevenueFromContractWithCustomerExcludingAssessedTax: ['Income_Statement', 'totalRevenue'], GrossProfit: ['Income_Statement', 'grossProfit'], OperatingIncomeLoss: ['Income_Statement', 'operatingIncome'], NetIncomeLoss: ['Income_Statement', 'netIncome'],
+  NetCashProvidedByUsedInOperatingActivities: ['Cash_Flow', 'totalCashFromOperatingActivities'], PaymentsToAcquirePropertyPlantAndEquipment: ['Cash_Flow', 'capitalExpenditures'],
+  Assets: ['Balance_Sheet', 'totalAssets'], StockholdersEquity: ['Balance_Sheet', 'totalStockholderEquity'], CashAndCashEquivalentsAtCarryingValue: ['Balance_Sheet', 'cashAndShortTermInvestments'], LongTermDebt: ['Balance_Sheet', 'shortLongTermDebtTotal'],
+};
+const sec = {
+  async facts(ticker) {
+    await sleep(2);
+    const j = fakeEodhd.fundamentals(`${ticker}.US`);
+    if (!j) throw new Error('kein US-Berichtspflichtiger');
+    const start = (end, months) => new Date(Date.UTC(Number(end.slice(0, 4)), Number(end.slice(5, 7)) - months, 1)).toISOString().slice(0, 10);
+    const list = (part, k, period, form, months) => rowsBack(j, part, period, 40).filter((x) => x[k]).map((x) => ({ end: x.date, ...(part === 'Balance_Sheet' ? {} : { start: start(x.date, months) }), val: Number(x[k]), form, filed: x.filing_date, fy: Number(x.date.slice(0, 4)), fp: form === '10-K' ? 'FY' : 'Q1', accn: form + x.date }));
+    const facts = Object.fromEntries(Object.entries(SEC_FACTS).map(([tag, [part, k]]) => [tag, { units: { USD: [...list(part, k, 'yearly', '10-K', 12), ...list(part, k, 'quarterly', '10-Q', 3)] } }]));
+    const shares = (period, form, months) => rowsBack(j, 'Balance_Sheet', period, 40).map((x) => ({ start: start(x.date, months), end: x.date, val: Number(x.commonStockSharesOutstanding), form, filed: x.filing_date, fy: Number(x.date.slice(0, 4)), fp: form === '10-K' ? 'FY' : 'Q1', accn: form + x.date }));
+    facts.WeightedAverageNumberOfDilutedSharesOutstanding = { units: { shares: [...shares('yearly', '10-K', 12), ...shares('quarterly', '10-Q', 3)] } };
+    return { cik: 1, entityName: j.General.Name, facts: { 'us-gaap': facts } };
+  },
+};
 
 const yahoo = {
+  async bars(symbol, { from, interval = '1d' } = {}) { await sleep(2); return { currency: info(symbol).cur, bars: interval === '1d' ? fakeBars(symbol, from) : shortBars(symbol, interval) }; },
   async search(q) {
     await sleep(2);
     const hit = UNIVERSE[q] || Object.values(UNIVERSE).find((u) => u.name.toLowerCase().includes(String(q).toLowerCase())) || (BY_SYMBOL[String(q).toUpperCase()] ? { symbol: String(q).toUpperCase(), ...info(String(q).toUpperCase()) } : null);
     return hit ? [{ symbol: hit.symbol, name: hit.name, exchange: hit.ex || 'GER', exchangeName: hit.ex || '', quoteType: hit.type || 'EQUITY' }] : [];
   },
   async chart(symbol, range = '1d', interval = '5m') { await sleep(2); return intraday(symbol, range, interval); },
-  async daily(symbol, fromDay) { await sleep(2); return { currency: info(symbol).cur, series: dailySeries(symbol, fromDay) }; },
+  async daily(symbol, fromDay) { await sleep(2); return { currency: info(symbol).cur, series: dailySeries(symbol, fromDay), splits: [] }; },
+  /** Yahoo's time series of the same invented accounts: four years, five quarters. */
+  async accounts(symbol) {
+    await sleep(2);
+    const j = fakeEodhd.fundamentals(E.codeOf(symbol) || '');
+    if (!j) return [null, null];
+    const one = (kind, period, n) => ({ timeseries: { result: Object.entries(YAHOO_ACCOUNTS).map(([type, [part, k]]) => ({ meta: { type: [kind + type] }, [kind + type]: rowsBack(j, part, period, n).filter((x) => x[k]).map((x) => ({ asOfDate: x.date, currencyCode: j.General.CurrencyCode, reportedValue: { raw: Number(x[k]) } })) })) } });
+    return [one('annual', 'yearly', 4), one('quarterly', 'quarterly', 5)];
+  },
   async nextEarnings(symbol) { const r = seeded(symbol + 'e')(); return Date.now() + Math.floor(10 + r * 70) * 864e5; },
   async profile(symbol) {
     await sleep(2);
     return { website: '', family: /EUNL|SXR8|VWCE/.test(symbol) ? 'iShares' : '', longName: '' };
   },
+  /** Yahoo's summary of a company, from the same invented accounts. */
   async fundamentals(symbol) {
     await sleep(2);
-    if (!/NVDA|GOOGL|SAP|ALV|SHL/.test(symbol)) return null;
-    const r = seeded(symbol + ':yh');
-    const q = (k) => { const d = new Date(); d.setUTCMonth(Math.floor(d.getUTCMonth() / 3) * 3 - 3 * k, 0); return Math.floor(d.getTime() / 1000); };
-    const history = [3, 2, 1, 0].map((k) => { const est = 0.8 + r() * 1.5; const act = est * (0.97 + r() * 0.12); return { quarter: { raw: q(k + 1) }, epsActual: { raw: act }, epsEstimate: { raw: est }, surprisePercent: { raw: act / est - 1 } }; });
+    const j = fakeEodhd.fundamentals(E.codeOf(symbol) || '');
+    if (!j) return null;
+    const G = j.General, H = j.Highlights, raw = (v) => ({ raw: Number(v) });
+    const sec = (day) => Math.floor(Date.parse(day) / 1000);
+    const T = j.Earnings.Trend, plan = [['0q', Object.values(T.Quarterly)[0]], ['0y', Object.values(T.Annual)[0]], ['+1y', Object.values(T.Annual)[1]]];
     return {
-      financialData: { recommendationKey: 'buy', numberOfAnalystOpinions: { raw: 38 }, financialCurrency: 'USD' },
-      earningsHistory: { history },
-      earningsTrend: { trend: [{ period: '0q', earningsEstimate: { avg: { raw: 1.2 + r() }, numberOfAnalysts: { raw: 30 } }, revenueEstimate: { avg: { raw: 2e10 + r() * 3e10 }, growth: { raw: 0.05 + r() * 0.4 } } }, { period: '0y', revenueEstimate: { growth: { raw: 0.06 + r() * 0.3 } } }] },
+      assetProfile: { sector: G.Sector, industry: G.Industry, country: G.CountryName, longBusinessSummary: G.Description, fullTimeEmployees: G.FullTimeEmployees, companyOfficers: [] },
+      summaryDetail: { currency: G.CurrencyCode, marketCap: raw(H.MarketCapitalization), trailingPE: raw(H.PERatio), forwardPE: raw(j.Valuation.ForwardPE), beta: raw(1.2) },
+      defaultKeyStatistics: { sharesOutstanding: raw(j.SharesStats.SharesOutstanding) },
+      financialData: { recommendationKey: 'buy', numberOfAnalystOpinions: raw(38), financialCurrency: G.CurrencyCode, targetMeanPrice: raw(H.WallStreetTargetPrice) },
+      earningsHistory: { history: Object.values(j.Earnings.History).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 4).reverse().map((h) => ({ quarter: raw(sec(h.date)), epsActual: raw(h.epsActual), epsEstimate: raw(h.epsEstimate), surprisePercent: raw(h.epsActual / h.epsEstimate - 1) })) },
+      earningsTrend: { trend: plan.filter(([, t]) => t).map(([period, t]) => ({ period, endDate: t.date, earningsEstimate: { avg: raw(t.earningsEstimateAvg), low: raw(t.earningsEstimateLow), high: raw(t.earningsEstimateHigh), growth: raw(t.earningsEstimateGrowth), yearAgoEps: raw(t.earningsEstimateYearAgoEps), numberOfAnalysts: raw(30) }, revenueEstimate: { avg: raw(t.revenueEstimateAvg), growth: raw(t.revenueEstimateGrowth), numberOfAnalysts: raw(28) } })) },
     };
   },
   async earningsInfo(symbol) {
@@ -237,8 +328,8 @@ function fakeEarnings(ticker, figures) {
   const next = Math.floor(weekday(Date.now() + Math.floor(recent ? 85 : 20 + r() * 60) * 864e5) / 1000);
   const last = fakeLastEarnings(earnCode(ticker));
   const ff = fakeFund(ticker); // same figures as the fundamentals of the demo
-  const eps = ff ? ff.earnings_per_share_diluted_fq_h[0] : Math.round((0.6 + r() * 4) * 100) / 100;
-  const est = Math.round(eps * (0.9 + r() * 0.16) * 100) / 100;
+  const eps = ff ? ff.reported ?? ff.earnings_per_share_diluted_fq_h[0] : Math.round((0.6 + r() * 4) * 100) / 100;
+  const est = ff?.expected ?? Math.round(eps * (0.9 + r() * 0.16) * 100) / 100;
   const rev = ff ? ff.total_revenue_fq : Math.round((2 + r() * 40) * 1e9);
   const revEst = Math.round(rev * (0.96 + r() * 0.06));
   const out = { earnings_release_next_date: next, earnings_release_date: last };
@@ -253,11 +344,14 @@ function fakeEarnings(ticker, figures) {
 
 // invented company figures for the demo (TradingView screener columns)
 const FAKE_INDUSTRY = { NVDA: ['Electronic Technology', 'Semiconductors'], GOOGL: ['Technology Services', 'Internet Software/Services'], SAP: ['Technology Services', 'Packaged Software'], ALV: ['Finance', 'Multi-Line Insurance'], SHL: ['Health Technology', 'Medical Specialties'], MSFT: ['Technology Services', 'Packaged Software'], ASML: ['Electronic Technology', 'Electronic Production Equipment'] };
+const FIRM_OF = { NVDA: 'NVDA.US', GOOGL: 'GOOGL.US', MSFT: 'MSFT.US', SAP: 'SAP.XETRA', ALV: 'ALV.XETRA', SHL: 'SHL.XETRA', ASML: 'ASML.AS' };
 function fakeFund(ticker) {
   const code = ticker.split(':')[1] || ticker;
   const ind = FAKE_INDUSTRY[code];
   if (!ind) return null;
   const r = seeded(ticker + ':fund');
+  const same = FIRM_OF[code] && fakeEodhd.FIRMS[FIRM_OF[code]] ? fakeEodhd.fundamentals(FIRM_OF[code]) : null;
+  if (same) return fundOf(same, ind, code, r);
   const growthQ = code === 'NVDA' ? 0.12 : 0.02 + r() * 0.03;
   const gm = code === 'ALV' ? null : code === 'NVDA' ? 0.73 : 0.45 + r() * 0.3;
   const nm = code === 'NVDA' ? 0.54 : 0.08 + r() * 0.15;
@@ -278,6 +372,25 @@ function fakeFund(ticker) {
     earnings_per_share_diluted_yoy_growth_ttm: (ttmNow / ttmPrev - 1) * 115, earnings_per_share_diluted_yoy_growth_fq: (eps[0] / eps[4] - 1) * 100,
     total_revenue_fq: rev[0], total_revenue_fq_h: rev, gross_profit_fq_h: gp, net_income_fq_h: ni, earnings_per_share_diluted_fq_h: eps,
     fiscal_period_end_fq: Math.floor(qEnd.getTime() / 1000),
+    price_target_average: undefined, recommendation_buy: 20 + Math.floor(r() * 20), recommendation_hold: Math.floor(r() * 10), recommendation_sell: Math.floor(r() * 3), recommendation_total: 40,
+  };
+}
+/** The same invented company as screener columns: both sources of the demo tell one story. */
+function fundOf(j, ind, code, r) {
+  const q = Object.values(j.Financials.Income_Statement.quarterly).slice(0, 12), n = (x) => (x === null || x === undefined ? undefined : Number(x));
+  const rev = q.map((x) => n(x.totalRevenue)), ni = q.map((x) => n(x.netIncome)), gp = q.every((x) => x.grossProfit) ? q.map((x) => n(x.grossProfit)) : undefined, op = q.map((x) => n(x.operatingIncome));
+  const cf = Object.values(j.Financials.Cash_Flow.quarterly).slice(0, 4).reduce((a, x) => a + (n(x.freeCashFlow) || 0), 0), bs = Object.values(j.Financials.Balance_Sheet.quarterly)[0];
+  const eps = ni.map((v, i) => Math.round((v / (n(Object.values(j.Financials.Balance_Sheet.quarterly)[i]?.commonStockSharesOutstanding) || j.SharesStats.SharesOutstanding)) * 100) / 100);
+  const sum = (a, from = 0) => a.slice(from, from + 4).reduce((x, y) => x + y, 0), H = j.Highlights, equity = n(bs.totalStockholderEquity), cap = H.MarketCapitalization;
+  const last = Object.values(j.Earnings.History)[0] || {};
+  return {
+    sector: ind[0], industry: ind[1], market_cap_basic: cap, fundamental_currency_code: j.General.CurrencyCode,
+    price_earnings_ttm: H.PERatio, price_earnings_forward_fy: j.Valuation.ForwardPE, price_revenue_ttm: j.Valuation.PriceSalesTTM, price_sales_ratio: j.Valuation.PriceSalesTTM,
+    gross_margin: gp ? (sum(gp) / sum(rev)) * 100 : undefined, operating_margin: (sum(op) / sum(rev)) * 100, after_tax_margin: (sum(ni) / sum(rev)) * 100, free_cash_flow_margin_ttm: code === 'ALV' ? undefined : (cf / sum(rev)) * 100,
+    return_on_equity: (sum(ni) / equity) * 100, debt_to_equity: n(bs.shortLongTermDebtTotal) / equity, dividend_yield_recent: H.DividendYield * 100,
+    total_revenue_yoy_growth_ttm: (sum(rev) / sum(rev, 4) - 1) * 100, total_revenue_yoy_growth_fq: (rev[0] / rev[4] - 1) * 100, earnings_per_share_diluted_yoy_growth_ttm: (sum(eps) / sum(eps, 4) - 1) * 100, earnings_per_share_diluted_yoy_growth_fq: (eps[0] / eps[4] - 1) * 100,
+    total_revenue_fq: rev[0], total_revenue_fq_h: rev, gross_profit_fq_h: gp, net_income_fq_h: ni, earnings_per_share_diluted_fq_h: eps, reported: last.epsActual, expected: last.epsEstimate,
+    fiscal_period_end_fq: Math.floor(Date.parse(q[0].date) / 1000),
     price_target_average: undefined, recommendation_buy: 20 + Math.floor(r() * 20), recommendation_hold: Math.floor(r() * 10), recommendation_sell: Math.floor(r() * 3), recommendation_total: 40,
   };
 }
@@ -360,6 +473,7 @@ const logos = {
 /** Canned answers so the Claude features can be tried in the demo (no real API call). */
 const claude = {
   MODELS: require('../services/claude').MODELS,
+  stream,
   async complete({ prompt }) {
     await sleep(300);
     if (/Advocatus Diaboli/.test(prompt)) {
@@ -380,6 +494,10 @@ const claude = {
     throw new Error('Demo: kein echter API-Key');
   },
   async completeJson(opts) {
+    // radar and calendar: the keyword rules and a note that says it is an example
+    const keys = Object.keys(opts.schema?.properties || {});
+    if (keys.includes('tags')) return { tags: [] };
+    if (keys.includes('notes')) return { notes: [...opts.prompt.matchAll(/^\[(\d+)\] \S+ \S* ?(\S+) · ([^·\n]+)/gm)].map((m) => ({ i: Number(m[1]), text: `Beispieltext der Demo: Hier ordnet Claude ein, über welchen Kanal „${m[3].trim()}“ auf Zinsen, Währungen und deine größten Positionen wirkt.` })) };
     if (/Quartalszahlen von/.test(opts.prompt)) {
       await sleep(300);
       return {
@@ -426,15 +544,9 @@ async function providerHttp(url, { headers = {} } = {}) {
     if (p === 'earnings') return json(200, [{ date: new Date(Date.now() + 40 * 864e5).toISOString().slice(0, 10), epsActual: null, epsEstimated: 1.7, revenueActual: null, revenueEstimated: 9.6e10 }, ...[0, 1, 2, 3].map((k) => ({ date: q(k + 1), epsActual: 1.6 - k * 0.08, epsEstimated: 1.55 - k * 0.08, revenueActual: rev[k], revenueEstimated: rev[k] * 0.99 }))]);
     if (p === 'profile') return json(200, [{ symbol: sym, sector: 'Technology', industry: 'Consumer Electronics', currency: 'USD', website: 'https://www.apple.com' }]);
   }
-  if (u.host === 'eodhd.com') {
-    if (u.pathname === '/api/user') return json(200, { name: 'Demo', apiRequests: 40, dailyRateLimit: 100000 });
-    return json(200, {
-      General: { Sector: 'Technology', Industry: 'Consumer Electronics', CurrencyCode: 'USD' },
-      Highlights: { ProfitMargin: 0.243, OperatingMarginTTM: 0.315, ReturnOnEquityTTM: 1.52, QuarterlyRevenueGrowthYOY: 0.079, QuarterlyEarningsGrowthYOY: 0.121, PERatio: 34.1, DividendYield: 0.0042, MarketCapitalization: 3.4e12 },
-      Valuation: { ForwardPE: 30.2, PriceSalesTTM: 8.8 },
-      Earnings: { History: Object.fromEntries([0, 1, 2, 3].map((k) => [q(k + 1), { date: q(k + 1), epsActual: 1.6 - k * 0.08, epsEstimate: 1.55 - k * 0.08, surprisePercent: 3.2 }])), Trend: {} },
-      'Financials::Income_Statement::quarterly': Object.fromEntries(rev.map((v, k) => [q(k + 1), { date: q(k + 1), totalRevenue: String(v), grossProfit: String(Math.round(v * 0.46)), netIncome: String(Math.round(v * 0.24)) }])),
-    });
+  if (u.host === 'eodhd.com' || u.host === 'ws.eodhistoricaldata.com') {
+    const [status, body] = fakeEodhd.answer(u, { bars: (code, from) => fakeBars(E.toYahoo(...splitCode(code)) || code, from), intradayBars: (code, step) => shortBars(String(code).includes('.') ? E.toYahoo(...splitCode(code)) : code, step) });
+    return typeof body === 'string' ? { status, ok: status < 400, data: body, headers: { get: () => null } } : json(status, body);
   }
   if (u.host === 'www.alphavantage.co') {
     const fn = u.searchParams.get('function');
@@ -449,4 +561,4 @@ const updates = {
   async latestRelease() { await sleep(2); const v = process.env.DEMO_UPDATE || require('../../package.json').version; return { tag: 'v' + v, name: 'Depotwatch ' + v, url: 'https://github.com/Ton107/depotwatch/releases', notes: process.env.DEMO_UPDATE ? '## Neu\n\n- **Eigene Datenquellen** mit API-Key\n- Kill-Kriterien werden automatisch geprüft\n\n## Behoben\n\n- Kleinigkeiten' : '', publishedAt: new Date().toISOString(), assets: process.env.DEMO_UPDATE ? [{ name: `Depotwatch-${v}-mac-arm64.dmg`, url: `https://github.com/Ton107/depotwatch/releases/download/v${v}/Depotwatch-${v}-mac-arm64.dmg` }] : [] }; },
 };
 
-module.exports = { yahoo, tradingview, news, logos, claude, pool, providerHttp, updates, forexfactory: async () => [] };
+module.exports = { yahoo, sec, tradingview, news, logos, claude, pool, providerHttp, updates, WebSocket: FakeSocket((s) => info(s).price), forexfactory: async () => [] };

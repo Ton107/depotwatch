@@ -2,6 +2,9 @@ import { h } from '../lib/dom.js';
 import { card, attempt, toast, seg, copyText, spinner, progress } from '../lib/ui.js';
 import { ago } from '../lib/format.js';
 import { updateDialog } from '../lib/update.js';
+import { resetDepth } from '../lib/company/claude.js';
+import { resetCompanies } from '../lib/company/view.js';
+import { resetTable } from './companies.js';
 
 let keyInput = '';
 const provKeys = {};      // typed provider keys, survive re-renders
@@ -9,7 +12,8 @@ const provTest = {};      // last test result per provider
 let usageAsked = false;
 let info = null;
 const diag = { busy: false, results: null };
-const HEALTH = { quotes: 'Kurse', search: 'Symbolsuche', macro: 'Makro-Kalender', earningsTv: 'Quartalszahlen (TradingView)', earningsYahoo: 'Quartalszahlen (Yahoo)', news: 'Schlagzeilen', claude: 'Claude', autoImport: 'Auto-Import' };
+const eod = { busy: false, result: null, error: '' };
+const HEALTH = { quotes: 'Kurse', live: 'Livekurse', company: 'Geschäftszahlen', search: 'Symbolsuche', macro: 'Makro-Kalender', earningsTv: 'Quartalszahlen (TradingView)', earningsYahoo: 'Quartalszahlen (Yahoo)', news: 'Schlagzeilen', claude: 'Claude', autoImport: 'Auto-Import' };
 
 export function render(root, s, ctx) {
   const st = s.settings;
@@ -20,6 +24,8 @@ export function render(root, s, ctx) {
   if (!info) ctx.api.appInfo().then((i) => { info = i; ctx.rerender(); }).catch(() => {});
 
   root.append(h('div', { class: 'page-head' }, h('h1', null, 'Einstellungen')));
+
+  root.append(h('div', { class: 'grid2' }, eodhdCard(s, ctx, check), claudeCard(s, ctx, save, check)));
 
   root.append(h('div', { class: 'grid2' },
     card('Menüleiste & Start', null, h('div', { class: 'form' },
@@ -104,29 +110,7 @@ export function render(root, s, ctx) {
     health.length ? h('div', { class: 'tablewrap' }, h('table', null, h('tbody', null, health.map(([k, v]) => h('tr', null,
       h('td', null, h('i', { class: 'dot ' + (v.ok ? 'ok' : 'betroffen'), title: v.ok ? 'funktioniert' : 'Fehler' })), h('td', null, HEALTH[k]), h('td', { class: 'small' }, v.msg), h('td', { class: 'r small mute' }, v.at ? ago(v.at) : '')))))) : h('p', { class: 'mute small' }, 'Noch keine Abfragen seit dem Start.')));
 
-  root.append(dataSourcesCard(s, ctx));
-
-  // Claude
-  root.append(card('Claude (optional)', s.hasApiKey ? h('span', { class: 'tag good' }, 'API-Key hinterlegt') : h('span', { class: 'tag' }, 'nicht eingerichtet'),
-    h('div', { class: 'form' },
-      h('p', { class: 'small' }, 'Mit deinem eigenen Anthropic-API-Key ordnet Claude die Schlagzeilen im Radar genauer ein, schreibt Notizen zu Kalenderterminen und spielt bei deinen Thesen den Advocatus Diaboli. Gesendet werden Schlagzeilen, Namen der Wertpapiere, Termine und (nur beim Advocatus Diaboli) deine These, aber nie Stückzahlen oder Beträge. Der Key wird verschlüsselt im Schlüsselbund deines Systems gespeichert. Die Nutzung kostet je nach Modell ein paar Cent pro Tag.'),
-      s.hasApiKey
-        ? h('div', { class: 'actions' },
-          h('button', { class: 'btn', type: 'button', onclick: async () => { const ok = await attempt(() => ctx.api.testApiKey()); if (ok) toast('Der Key funktioniert.'); } }, 'Verbindung testen'),
-          h('button', { class: 'btn danger', type: 'button', onclick: () => attempt(() => ctx.api.clearApiKey(), 'API-Key entfernt') }, 'Key entfernen'))
-        : h('div', { class: 'actions' },
-          h('input', { type: 'password', placeholder: 'sk-ant-…', value: keyInput, autocomplete: 'off', 'aria-label': 'API-Key', oninput: (e) => { keyInput = e.target.value; }, style: { maxWidth: '380px' } }),
-          h('button', { class: 'btn primary', type: 'button', onclick: async () => {
-            const r = await attempt(() => ctx.api.setApiKey(keyInput));
-            if (r) { keyInput = ''; toast(r.persisted ? 'API-Key sicher gespeichert' : 'Kein Schlüsselbund verfügbar: Der Key gilt nur bis zum Beenden.'); }
-          } }, 'Speichern')),
-      h('div', { class: 'form-row' },
-        h('label', { class: 'field' }, 'Modell', h('select', { onchange: (e) => save({ claude: { model: e.target.value } }) },
-          s.claudeModels.map((m) => h('option', { value: m.id, selected: st.claude.model === m.id }, m.label)))),
-        h('div', { style: { display: 'grid', gap: '6px' } },
-          check('Für das Radar nutzen', st.radar.useClaude !== false, (v) => ({ radar: { useClaude: v } })),
-          check('Für Kalender-Notizen nutzen', st.calendar.useClaude !== false, (v) => ({ calendar: { useClaude: v } })))),
-      h('p', { class: 'mute small' }, 'Einen Key bekommst du in der Anthropic Console unter console.anthropic.com.'))));
+  root.append(dataSourcesCard(s, ctx) || '');
 
   root.append(h('div', { class: 'grid2' },
     card('Steuern (Schätzung)', null, h('div', { class: 'form' },
@@ -146,8 +130,72 @@ export function render(root, s, ctx) {
           } }, 'Jetzt nach Updates suchen'),
           s.update?.available ? h('button', { class: 'btn small primary', type: 'button', onclick: () => updateDialog(s, ctx) }, `Version ${s.update.latest} ansehen`) : null,
           s.update?.checkedAt ? h('span', { class: 'small mute' }, `zuletzt geprüft ${ago(s.update.checkedAt)}`) : null)),
-      h('p', { class: 'small' }, 'Open Source unter der MIT-Lizenz. Kurse, Nachrichten und Termine stammen aus öffentlich zugänglichen Quellen (Yahoo Finance, Google News, TradingView) ohne Gewähr. Depotwatch ist keine Anlage- oder Steuerberatung.'),
+      h('p', { class: 'small' }, 'Open Source unter der MIT-Lizenz. Kurse, Zahlen, Nachrichten und Termine stammen von EODHD (mit deinem Key), Yahoo Finance, TradingView, Google News und der US-Börsenaufsicht SEC, ohne Gewähr. Depotwatch ist keine Anlage- oder Steuerberatung.'),
       info ? h('p', { class: 'small mute' }, `Daten: ${info.dataDir}${info.keychain === false ? ' · Kein Schlüsselbund verfügbar' : ''}`) : null)));
+}
+
+const fmtN = (n) => Number(n || 0).toLocaleString('de-DE');
+const clean = (e) => String(e?.message || e).replace(/^Error invoking remote method 'api': (Error: )?/, '');
+
+/** The main source: accounts, prices, news, macro. Key, what the plan includes, calls today, live prices. */
+function eodhdCard(s, ctx, check) {
+  const p = s.dataSources?.providers.find((x) => x.id === 'eodhd');
+  if (!p) return null;
+  const areas = eod.result?.areas || p.areas;
+  const test = async () => {
+    eod.busy = true; eod.error = ''; ctx.rerender();
+    try { eod.result = await ctx.api.checkEodhd(); } catch (e) { eod.error = clean(e); }
+    eod.busy = false;
+    resetCompanies(); resetTable();
+    ctx.rerender();
+  };
+  const live = s.live || {};
+  return card('EODHD: Zahlen, Kurse, Nachrichten', p.hasKey ? h('span', { class: 'tag ' + (eod.error || (p.lastError && p.lastErrorAt > p.lastOkAt) ? 'bad' : 'good') }, eod.error || (p.lastError && p.lastErrorAt > p.lastOkAt) ? p.lastError || 'Problem' : 'verbunden') : h('span', { class: 'tag' }, 'kein Key'),
+    h('p', { class: 'small' }, 'Von hier kommen Geschäftszahlen über viele Jahre, Livekurse, Kerzen im Minutentakt, Nachrichten, Insider-Geschäfte, die Aktiensuche und die Zinsdaten. Dein Key liegt verschlüsselt im Schlüsselbund und geht nur an EODHD.'),
+    p.hasKey ? h('div', { class: 'form' },
+      h('div', { class: 'ds-usage' }, h('div', { class: 'ds-usage-line' }, h('span', null, `Heute ${fmtN(p.used)} von ${fmtN(p.perDay)} Abrufen`), h('span', { class: 'mute' }, p.perDay > 0 ? `noch ${fmtN(Math.max(0, p.perDay - p.used))}` : '')), progress(p.perDay > 0 ? Math.min(100, (p.used / p.perDay) * 100) : 0, p.used > p.perDay * 0.9 ? 'warn' : '')),
+      check('Livekurse', s.settings.live?.enabled !== false, (v) => ({ live: { enabled: v } }), live.active ? (live.some ? `${live.symbols} Werte live. US-Kurse sind Handel an der Cboe, europäische an Cboe Europe, sie können um Cents von deiner Börse abweichen.` : live.error || 'verbindet …') : 'Kurse in Echtzeit, ohne Abrufe zu verbrauchen'),
+      h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', disabled: eod.busy, onclick: test }, eod.busy ? [spinner(), ' prüft jeden Bereich …'] : 'Tarif prüfen'), h('button', { class: 'btn danger', type: 'button', onclick: async () => { if (await attempt(() => ctx.api.clearProviderKey('eodhd'), 'Key entfernt')) { eod.result = null; resetCompanies(); resetTable(); } } }, 'Key entfernen')),
+      eod.error ? h('div', { class: 'notice bad small' }, eod.error) : null,
+      areas ? h('ul', { class: 'areas' }, areas.map((a) => h('li', { class: a.ok ? 'ok' : 'no', title: a.msg }, h('span', { class: 'mk ' + (a.ok ? 'good' : 'warn') }, a.ok ? '✓' : '!'), h('span', null, a.label), a.ok ? null : h('small', { class: 'mute' }, a.msg)))) : null)
+      : h('div', { class: 'form' },
+        h('div', { class: 'actions' },
+          h('input', { type: 'password', placeholder: 'Dein API-Key von EODHD', value: provKeys.eodhd || '', autocomplete: 'off', 'aria-label': 'API-Key EODHD', oninput: (e) => { provKeys.eodhd = e.target.value; }, style: { maxWidth: '340px' } }),
+          h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+            const r = await attempt(() => ctx.api.setProviderKey('eodhd', provKeys.eodhd));
+            if (!r) return;
+            provKeys.eodhd = '';
+            toast(r.persisted ? 'Key sicher gespeichert' : 'Kein Schlüsselbund verfügbar: Der Key gilt nur bis zum Beenden.');
+            test();
+          } }, 'Speichern und prüfen')),
+        h('p', { class: 'mute small' }, 'Den Key findest du auf eodhd.com nach dem Anmelden unter „Settings“. Ohne Key nutzt Depotwatch Yahoo, TradingView und die US-Börsenaufsicht. ', h('button', { class: 'link small', type: 'button', onclick: () => ctx.api.openExternal('https://eodhd.com/') }, 'eodhd.com öffnen'))));
+}
+
+/** Claude: key, which model for what, how long it thinks, what is sent. */
+function claudeCard(s, ctx, save, check) {
+  const st = s.settings;
+  const set = (patch) => save({ claude: patch }).then(() => resetDepth());
+  return card('Claude: Analysen und Einordnung', s.hasApiKey ? h('span', { class: 'tag good' }, 'API-Key hinterlegt') : h('span', { class: 'tag' }, 'kein Key'),
+    h('p', { class: 'small' }, 'Claude analysiert Aktien und dein Depot, schreibt Macro Briefings und Journal-Entwürfe, beantwortet Fragen zu den Zahlen, ordnet Schlagzeilen ein und sucht Gegenargumente zu deinen Thesen.'),
+    h('div', { class: 'form' },
+      s.hasApiKey
+        ? h('div', { class: 'actions' },
+          h('button', { class: 'btn', type: 'button', onclick: async () => { const ok = await attempt(() => ctx.api.testApiKey()); if (ok) toast('Der Key funktioniert.'); } }, 'Verbindung testen'),
+          h('button', { class: 'btn danger', type: 'button', onclick: () => attempt(() => ctx.api.clearApiKey(), 'API-Key entfernt') }, 'Key entfernen'))
+        : [h('div', { class: 'actions' },
+          h('input', { type: 'password', placeholder: 'sk-ant-…', value: keyInput, autocomplete: 'off', 'aria-label': 'API-Key', oninput: (e) => { keyInput = e.target.value; }, style: { maxWidth: '340px' } }),
+          h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+            const r = await attempt(() => ctx.api.setApiKey(keyInput));
+            if (r) { keyInput = ''; resetDepth(); resetCompanies(); toast(r.persisted ? 'API-Key sicher gespeichert' : 'Kein Schlüsselbund verfügbar: Der Key gilt nur bis zum Beenden.'); }
+          } }, 'Speichern')),
+        h('p', { class: 'mute small' }, 'Einen Key bekommst du in der Claude Console unter console.anthropic.com.')],
+      h('div', { class: 'form-row' },
+        h('label', { class: 'field' }, 'Modell für Analysen', h('select', { onchange: (e) => set({ deepModel: e.target.value }) }, s.claudeModels.map((m) => h('option', { value: m.id, selected: s.deep?.model === m.id }, m.label)))),
+        h('label', { class: 'field' }, 'Denktiefe', h('select', { onchange: (e) => set({ depth: e.target.value }) }, [['schnell', 'Schnell'], ['gruendlich', 'Gründlich'], ['maximal', 'Maximal']].map(([v, l]) => h('option', { value: v, selected: s.deep?.depth === v }, l))))),
+      h('div', { class: 'form-row' },
+        h('label', { class: 'field' }, 'Modell für Radar und Kalender', h('select', { onchange: (e) => set({ model: e.target.value }) }, s.claudeModels.map((m) => h('option', { value: m.id, selected: st.claude.model === m.id }, m.label)))),
+        h('div', { style: { display: 'grid', gap: '6px' } }, check('Radar', st.radar.useClaude !== false, (v) => ({ radar: { useClaude: v } })), check('Kalender-Notizen', st.calendar.useClaude !== false, (v) => ({ calendar: { useClaude: v } })))),
+      h('details', { class: 'more' }, h('summary', null, 'Was an Claude geht'), h('p', { class: 'small mute' }, 'Bei einer Analyse: Kennzahlen und Geschäftszahlen der Aktie, Nachrichten und Pflichtmeldungen mit Text, deine These und deine Kill-Kriterien. Bei der Depot-Prüfung und im Macro Briefing: die Namen deiner Positionen mit ihrem Gewicht in Prozent. Im Journal: deine Stichworte. Nie: Stückzahlen, Beträge, Kontodaten. Nach Angaben von Anthropic werden Anfragen über die API nach 30 Tagen gelöscht.'))));
 }
 
 /** Optional providers with the user's own key: status, calls today, order and limits. */
@@ -156,8 +204,9 @@ function dataSourcesCard(s, ctx) {
   if (!ds) return null;
   if (!usageAsked && ds.providers.some((p) => p.hasKey)) { usageAsked = true; ctx.api.providerUsage().catch(() => {}); }
   const reset = new Date(ds.resetAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-  const fmtN = (n) => Number(n || 0).toLocaleString('de-DE');
-  const row = (p, i) => {
+  const others = ds.providers.filter((p) => p.id !== 'eodhd');
+  const row = (p) => {
+    const i = ds.providers.indexOf(p);
     const day = p.perDay > 0 ? Math.min(100, (p.used / p.perDay) * 100) : 0;
     const status = !p.hasKey ? h('span', { class: 'tag' }, 'kein Key')
       : !p.enabled ? h('span', { class: 'tag' }, 'pausiert')
@@ -203,8 +252,9 @@ function dataSourcesCard(s, ctx) {
             if (r) { provKeys[p.id] = ''; toast(r.persisted ? 'Key sicher gespeichert' : 'Kein Schlüsselbund verfügbar: Der Key gilt nur bis zum Beenden.'); }
           } }, 'Speichern')));
   };
-  return card('Datenquellen für Kennzahlen (optional)', null,
-    h('p', { class: 'small' }, 'Mit einem eigenen API-Key holt Depotwatch Kennzahlen, Quartale und Gewinn je Aktie gegen die Erwartung zuerst bei diesen Anbietern, von oben nach unten. Was sie nicht liefern, oder wenn ein Limit erreicht ist, kommt wie bisher kostenlos von TradingView und Yahoo. Keys liegen verschlüsselt im Schlüsselbund und gehen nur an den jeweiligen Anbieter.'),
-    h('div', { class: 'ds-list' }, ds.providers.map(row)),
+  const used = others.filter((p) => p.hasKey).length;
+  return h('details', { class: 'card ds-more', open: used > 0 }, h('summary', null, h('h2', null, 'Weitere Datenquellen'), h('span', { class: 'mute small' }, used ? `${used} eingerichtet` : 'nicht nötig, wenn du EODHD nutzt')),
+    h('p', { class: 'small' }, 'Diese Anbieter springen für die Kennzahlen mit Branchenvergleich ein, wenn EODHD nichts liefert. Der Rest kommt kostenlos von TradingView und Yahoo. Keys liegen verschlüsselt im Schlüsselbund und gehen nur an den jeweiligen Anbieter.'),
+    h('div', { class: 'ds-list' }, others.map(row)),
     h('p', { class: 'small mute', style: { marginTop: '10px' } }, `Danach: TradingView, Yahoo Finance (kostenlos, inoffiziell). Die Tageslimits der Anbieter beginnen um ${reset} Uhr deiner Zeit neu.`));
 }

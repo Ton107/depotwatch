@@ -31,6 +31,14 @@ function buyChecks(c) {
   else if (c.thesis?.has) out.push(check('thesis', 'warn', 'These ohne Kill-Kriterien', 'Lege fest, woran du merkst, dass du falsch liegst, bevor du kaufst.'));
   else out.push(check('thesis', c.isNew ? 'stop' : 'warn', 'Keine schriftliche These', c.isNew ? 'Schreib vor dem ersten Kauf auf, warum du kaufst und wann du wieder aussteigst. Eine Vorlage hilft dabei.' : 'Für diese Position fehlt eine These.'));
 
+  // what the accounts say
+  if (c.fund) {
+    const F = c.fund, weak = F.weaknesses?.length || 0;
+    out.push(check('fundamental', F.bad >= 3 ? 'stop' : F.bad >= 1 || F.warn >= 5 ? 'warn' : 'ok', `Fundamental-Check: ${F.good} von ${F.total} gut`, weak ? F.weaknesses.slice(0, 2).join(' ') : 'Keine Regel schlägt an.'));
+    if (Number.isFinite(F.rank)) out.push(check('value', F.rank >= 85 ? 'warn' : 'info', F.rank >= 85 ? 'Teuer gegenüber der eigenen Geschichte' : F.rank <= 35 ? 'Günstiger bewertet als üblich' : 'Bewertung im üblichen Bereich', F.valueText || ''));
+    if (F.killed) out.push(check('kill', 'stop', 'Ein Kill-Kriterium ist eingetreten', F.killed));
+  } else if (c.assetClass === 'STOCK') out.push(check('fundamental', 'info', 'Keine Geschäftszahlen geladen', 'Öffne einmal den Reiter Fundamental, dann prüft Depotwatch auch die Zahlen.'));
+
   // concentration
   if (r.maxPositionPct > 0 && Number.isFinite(c.weightAfter)) {
     const s = c.weightAfter > r.maxPositionPct ? 'stop' : c.weightAfter > r.maxPositionPct * 0.85 ? 'warn' : 'ok';

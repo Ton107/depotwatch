@@ -3,7 +3,7 @@ import { pct } from '../lib/format.js';
 import { attempt, seg, riskBadge, RISK_NAMES, toast, logo } from '../lib/ui.js';
 import { importBox } from './data.js';
 
-const STEPS = ['Willkommen', 'Anlageprofil', 'Zielaufteilung', 'Regeln', 'Depot', 'Risikoklassen', 'Menüleiste', 'Claude', 'Fertig'];
+const STEPS = ['Willkommen', 'Anlageprofil', 'Zielaufteilung', 'Regeln', 'Depot', 'Risikoklassen', 'Menüleiste', 'Deine Keys', 'Fertig'];
 const BENCHMARKS = [
   ['EUNL.DE', 'iShares Core MSCI World'],
   ['VWCE.DE', 'Vanguard FTSE All-World'],
@@ -42,7 +42,7 @@ export function render(root, s, ctx) {
     W.step > 0 ? h('button', { class: 'btn', type: 'button', onclick: () => go(W.step - 1) }, 'Zurück') : null,
     h('div', { style: { flex: 1 } }),
     h('button', { class: 'btn primary', type: 'button', onclick: async () => { if (before && (await before()) === false) return; go(next); } }, label));
-  const STEP = [welcome, profile, targets, rules, depot, classes, menubar, claude, done][W.step];
+  const STEP = [welcome, profile, targets, rules, depot, classes, menubar, keys, done][W.step];
   STEP(body, s, ctx, nav);
 }
 
@@ -203,14 +203,21 @@ function menubar(el, s, ctx, nav) {
     nav(7));
 }
 
-function claude(el, s, ctx, nav) {
-  add(el, h('h2', null, 'Claude (optional)'),
-    h('p', { class: 'small' }, 'Mit deinem eigenen Anthropic-API-Key ordnet Claude Schlagzeilen im Radar genauer ein, schreibt Notizen zu Terminen und spielt bei deinen Thesen den Advocatus Diaboli. Ohne Key funktioniert alles andere genauso, das Radar nutzt dann feste Schlüsselwort-Regeln.'),
-    h('p', { class: 'small mute' }, 'Gesendet werden Schlagzeilen, Namen der Wertpapiere, Termine und (beim Advocatus Diaboli) deine These, aber nie Stückzahlen oder Beträge. Die Nutzung kostet je nach Modell ein paar Cent pro Tag.'),
-    s.hasApiKey ? h('div', { class: 'notice info' }, '✓ Ein API-Key ist hinterlegt.') : h('div', { class: 'actions' },
-      h('input', { type: 'password', placeholder: 'sk-ant-…', value: W.key, autocomplete: 'off', 'aria-label': 'API-Key', style: { maxWidth: '360px' }, oninput: (e) => { W.key = e.target.value; } }),
-      h('button', { class: 'btn', type: 'button', onclick: async () => { const r = await attempt(() => ctx.api.setApiKey(W.key)); if (r) { W.key = ''; toast(r.persisted ? 'API-Key sicher gespeichert' : 'Kein Schlüsselbund: Der Key gilt bis zum Beenden.'); } } }, 'Speichern')),
-    nav(8, { label: s.hasApiKey ? 'Weiter' : 'Ohne Claude weiter' }));
+/** The two services with an own key; both can wait. */
+function keys(el, s, ctx, nav) {
+  const hasEod = s.dataSources?.providers.some((p) => p.id === 'eodhd' && p.hasKey);
+  const field = (has, id, placeholder, label, store) => (has ? h('div', { class: 'notice info' }, '✓ Ein Key ist hinterlegt.') : h('div', { class: 'actions' },
+    h('input', { type: 'password', placeholder, value: W[id] || '', autocomplete: 'off', 'aria-label': label, style: { maxWidth: '360px' }, oninput: (e) => { W[id] = e.target.value; } }),
+    h('button', { class: 'btn', type: 'button', onclick: async () => { const r = await attempt(() => store(W[id])); if (r) { W[id] = ''; toast(r.persisted ? 'Key sicher gespeichert' : 'Kein Schlüsselbund: Der Key gilt bis zum Beenden.'); ctx.rerender(); } } }, 'Speichern')));
+  add(el, h('h2', null, 'Zahlen und Analysen'),
+    h('p', { class: 'small' }, 'Zwei Dienste machen Depotwatch gründlich. Du brauchst dafür je einen eigenen Key, den du auch später in den Einstellungen eintragen kannst.'),
+    h('h3', null, 'EODHD'),
+    h('p', { class: 'small' }, 'Geschäftszahlen über viele Jahre, Livekurse, Kerzen im Minutentakt, Nachrichten, Insider-Geschäfte, Aktiensuche und Zinsdaten. Ohne Key nimmt Depotwatch Yahoo, TradingView und die US-Börsenaufsicht.'),
+    field(hasEod, 'eod', 'Dein API-Key von EODHD', 'API-Key EODHD', (k) => ctx.api.setProviderKey('eodhd', k)),
+    h('h3', null, 'Claude'),
+    h('p', { class: 'small' }, 'Claude analysiert Aktien und dein Depot, hilft beim Journal, schreibt Macro Briefings und ordnet Schlagzeilen ein. An Claude gehen Kennzahlen, Schlagzeilen, deine Thesen und Gewichte in Prozent, nie Stückzahlen oder Beträge.'),
+    field(s.hasApiKey, 'key', 'sk-ant-…', 'API-Key Claude', (k) => ctx.api.setApiKey(k)),
+    nav(8, { label: hasEod || s.hasApiKey ? 'Weiter' : 'Ohne Keys weiter' }));
 }
 
 function done(el, s, ctx) {

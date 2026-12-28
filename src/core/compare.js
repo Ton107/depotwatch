@@ -37,8 +37,15 @@ function edges(periods, from, to, daily) {
   return periods.flatMap((p) => [at(p.from), p.to ? at(p.to) : null]).filter((t) => t !== null && t > from && t < to);
 }
 
+/** Length of a candle: the most frequent distance between two of them. */
+function stepOf(points) {
+  const n = new Map();
+  for (let i = 1; i < Math.min(points.length, 400); i++) { const d = points[i][0] - points[i - 1][0]; if (d > 0) n.set(d, (n.get(d) || 0) + 1); }
+  return Math.min([...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || HALF_HOUR, HALF_HOUR);
+}
+
 /**
- * Half-hour prices of a window. A candle is stamped with its start; its price belongs to its end.
+ * Prices of a window from short candles. A candle is stamped with its start; its price belongs to its end.
  * @param {{points:[number,number][], prevClose:number}} raw   prevClose = close before the first candle
  * @param {{price:number, time:number}} [live]                 newer quote
  * @returns {{base:number, times:number[], at:(t:number)=>number}}   at(): call with rising t
@@ -46,8 +53,9 @@ function edges(periods, from, to, daily) {
 function windowPrices(raw, live, start, now) {
   let base;
   const pts = [];
+  const step = stepOf(raw?.points || []);
   for (const [t, v] of raw?.points || []) {
-    const end = Math.min(t + HALF_HOUR, now);
+    const end = Math.min(t + step, now);
     if (end <= start) base = v; else pts.push([end, v]);
   }
   if (base === undefined) base = raw?.prevClose > 0 ? raw.prevClose : pts[0]?.[1] ?? live?.price;

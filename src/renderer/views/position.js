@@ -3,13 +3,14 @@ import { money, pct, price, cls, num, date, holding, CLASS_NAMES, STATUS_NAMES, 
 import { kpi, logo, card, modal, attempt, confirmBox, toast, spinner, riskBadge, RISK_NAMES, STATUS_ICON, progress, seg } from '../lib/ui.js';
 import { chartCard } from '../lib/chartcard.js';
 import { fundCard, digestCard, primeDigest } from '../lib/fundcard.js';
-import { THESIS_TEMPLATES, thesisTemplate, suggestTemplate, JOURNAL_TEMPLATES, journalTemplate, REVIEW_OUTCOMES, KILL_STATES } from '../lib/templates.js';
+import { THESIS_TEMPLATES, thesisTemplate, suggestTemplate, journalTemplate, REVIEW_OUTCOMES, KILL_STATES } from '../lib/templates.js';
+import { drafts, draft } from '../lib/drafts.js';
+import { journalForm, journalList, prefillJournal } from '../lib/journal.js';
+import { companyView } from '../lib/company/view.js';
+import { priceChart } from '../lib/pricechart.js';
 
-// unsaved form input survives background re-renders
-const drafts = new Map();
-const draft = (k, init) => { if (!drafts.has(k)) drafts.set(k, typeof init === 'function' ? init() : init); return drafts.get(k); };
-
-const tabs = new Map();   // key -> 'overview' | 'thesis' | 'tx'
+const tabs = new Map();   // key -> 'overview' | 'fundamental' | 'thesis' | 'tx'
+const kinds = new Map();  // key -> 'line' | 'candles'
 
 /** Opens a position on a given tab (used by the journal and the reviews). */
 export function openPositionTab(ctx, key, tab) { tabs.set(key, tab); ctx.go('position', key); }
@@ -48,15 +49,15 @@ export function render(root, s, ctx) {
   const tab = tabs.get(key) || 'overview';
   const setTab = (t) => { tabs.set(key, t); ctx.rerender(); };
   const tabBar = h('div', { class: 'tabs', role: 'tablist' },
-    [['overview', 'Überblick'], ['thesis', 'These & Journal'], ['tx', 'Buchungen']].map(([id, label]) =>
+    [['overview', 'Überblick'], ins?.symbol && ['STOCK', 'FUND'].includes(item.assetClass) ? ['fundamental', 'Fundamental'] : null, ['thesis', 'These & Journal'], ['tx', 'Buchungen']].filter(Boolean).map(([id, label]) =>
       h('button', { type: 'button', role: 'tab', class: 'tab' + (tab === id ? ' on' : ''), 'aria-selected': String(tab === id), onclick: () => setTab(id) },
         label, id === 'thesis' && due ? h('span', { class: 'tab-dot', title: 'Überprüfung fällig' }) : null)));
 
   if (p) {
     root.append(h('div', { class: 'kpis' },
-      kpi('Wert', money(p.value, B), `${num(p.shares, 6)} Stück · ${pct(p.weight, { sign: false, decimals: 1 })} des Depots`),
-      kpi('Heute', p.priced ? pct(p.dayPct) : '–', !p.priced ? 'kein Kurs' : p.quoteTime && p.quoteTime < new Date().setHours(0, 0, 0, 0) ? 'heute noch kein Handel' : money(p.dayAbs, B, { sign: true }), cls(p.dayAbs)),
-      kpi('Seit Kauf', pct(p.unrealPct), money(p.unreal, B, { sign: true }), cls(p.unreal)),
+      kpi('Wert', h('span', { 'data-live': `p:${key}:value` }, money(p.value, B)), `${num(p.shares, 6)} Stück · ${pct(p.weight, { sign: false, decimals: 1 })} des Depots`),
+      kpi('Heute', p.priced ? h('span', { class: cls(p.dayAbs), 'data-live': `p:${key}:dayPct` }, pct(p.dayPct)) : '–', !p.priced ? 'kein Kurs' : [h('span', { 'data-live': `p:${key}:priceLocal`, 'data-cur': p.quoteCurrency }, price(p.priceLocal, p.quoteCurrency)), p.quoteTime && p.quoteTime < new Date().setHours(0, 0, 0, 0) ? ' · heute noch kein Handel' : ` · ${money(p.dayAbs, B, { sign: true })}`, p.ext ? h('span', { class: 'sub-l' }, ` · ${p.ext.label} ${price(p.ext.price, p.quoteCurrency)} (${pct(p.ext.pct)})`) : null]),
+      kpi('Seit Kauf', h('span', { class: cls(p.unreal), 'data-live': `p:${key}:unrealPct` }, pct(p.unrealPct)), h('span', { 'data-live': `p:${key}:unreal` }, money(p.unreal, B, { sign: true }))),
       kpi('Ø Einstand', price(p.avgCost, B), `gesamt ${money(p.cost, B)}${s.settings.includeFees ? ' inkl. Gebühren' : ''}`),
       p.bench
         ? kpi(`vs. ${s.settings.benchmark.name}`, money(p.bench.diff, B, { sign: true }), `gleiches Geld im Index: ${money(p.bench.benchValue, B)} (${pct(p.bench.benchPct * 100)})`, cls(p.bench.diff))
@@ -69,20 +70,22 @@ export function render(root, s, ctx) {
   }
   root.append(tabBar);
 
+  if (tab === 'fundamental') { root.append(companyView(key, ctx, companyOpts(s, ctx, key))); return; }
   if (tab === 'thesis') {
     const thesis = thesisCard(s, ctx, key, item);
-    const journal = journalCard(s, ctx, key, item, plan);
+    const journal = journalCard(s, ctx, key);
     if (item.assetClass !== 'STOCK' || !ins?.symbol) {
       root.append(h('div', { class: 'grid2' }, thesis, journal));
       return;
     }
     // figures and the last results next to thesis and journal
     const td = () => drafts.get('thesis:' + key);
+    const edit = () => { editThesis.add(key); return thesisDraft(s, key); };
     const fund = fundCard(s, ctx, key, {
       baseline: s.theses[key]?.baseline || td()?.baseline,
-      kpisTaken: td()?.kpis || [],
-      onAddText: (block) => { const d = td(); if (!d) return; d.thesis = d.thesis.trim() ? d.thesis.trimEnd() + '\n\n' + block : block; toast('In die These eingefügt. Speichern nicht vergessen.'); ctx.rerender(); },
-      onAddKpi: (k) => { const d = td(); if (!d) return; d.kpis.push(k); ctx.rerender(); },
+      kpisTaken: td()?.kpis || s.theses[key]?.kpis || [],
+      onAddText: (block) => { const d = edit(); d.thesis = d.thesis.trim() ? d.thesis.trimEnd() + '\n\n' + block : block; toast('In die These eingefügt. Speichern nicht vergessen.'); ctx.rerender(); },
+      onAddKpi: (k) => { const d = edit(); if (!d.kpis.includes(k)) d.kpis.push(k); ctx.rerender(); },
       onBaseline: async (b) => {
         const d = td();
         if (d) d.baseline = b;
@@ -92,7 +95,7 @@ export function render(root, s, ctx) {
       },
     });
     const showDigest = Boolean(p?.earnings?.last);
-    const digest = showDigest ? digestCard(s, ctx, key, { hasKey: s.hasApiKey || ctx.api.demo, onReview: (dg) => writeReview(ctx, key, dg.text) }) : null;
+    const digest = showDigest ? digestCard(s, ctx, key, { hasKey: s.hasApiKey, onReview: (dg) => writeReview(ctx, key, dg.text) }) : null;
     const due = Boolean(p?.earnings?.reviewDue);
     root.append(h('div', { class: 'thesis-layout' },
       h('div', { class: 'stack' }, thesis, journal),
@@ -106,7 +109,7 @@ export function render(root, s, ctx) {
     return;
   }
 
-  if (ins?.symbol) root.append(chartCard({ key, title: 'Kurs', base: B }));
+  if (ins?.symbol) root.append(priceArea(ctx, { key, symbol: ins.symbol, name: item.name, base: B }));
   if (p) {
     root.append(h('div', { class: 'grid3' },
       card(null, null, h('dl', { class: 'stat-list' },
@@ -205,10 +208,9 @@ async function startEarningsReview(ctx, s, p) {
 
 /** Puts an earnings review into the journal draft and moves there. */
 function writeReview(ctx, key, text) {
-  const d = drafts.get('journal:' + key);
-  drafts.set('journal:' + key, { text: d?.text?.trim() && d.template !== 'earnings' ? d.text + '\n\n' + text : text, kind: 'review', template: 'earnings', outcome: '' });
+  prefillJournal(key, { text, occ: 'earnings', outcome: '' });
   ctx.rerender();
-  setTimeout(() => { const el = document.getElementById('journal-card'); el?.scrollIntoView({ behavior: 'smooth', block: 'start' }); el?.querySelector('textarea')?.focus(); }, 60);
+  focusJournal();
 }
 
 // ------------------------------------------------------------------ tranche plan
@@ -328,7 +330,7 @@ export async function decisionModal(ctx, { key, symbol, watchId, name, side = 'b
         h('ul', { class: 'checks' }, r.checks.map((c) => h('li', { class: c.status }, h('span', { class: 'ic', 'aria-hidden': 'true' }, STATUS_ICON[c.status]), h('div', null, h('b', null, c.title), c.detail ? h('div', { class: 'small mute' }, c.detail) : null)))),
         h('label', { class: 'field' }, 'Deine Begründung (kommt mit ins Journal)', h('textarea', { value: st.note, oninput: (e) => { st.note = e.target.value; }, placeholder: 'Warum entscheidest du so?' })),
         h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: async () => {
-          const ok = await attempt(() => ctx.api.saveDecision({ side: r.side, key: r.key, name: r.name, checks: r.checks, note: st.note }), 'Entscheidung im Journal gespeichert');
+          const ok = await attempt(() => ctx.api.saveDecision({ side: r.side, key: r.key, symbol: r.symbol, name: r.name, checks: r.checks, note: st.note }), 'Entscheidung im Journal gespeichert');
           if (ok) close(true);
         } }, 'Entscheidung im Journal speichern'), h('span', { class: 'mute small' }, 'Später siehst du, ob die Regeln recht hatten.')),
       ] : null);
@@ -336,7 +338,7 @@ export async function decisionModal(ctx, { key, symbol, watchId, name, side = 'b
     draw();
     return [
       h('h2', null, `Entscheidungs-Check: ${name}`),
-      h('p', { class: 'mute small' }, 'Prüft deine eigenen Regeln mit den Daten, die Depotwatch hat: Gewicht, Risikoklasse, Radar, Quartalszahlen, Kursverlauf, Tranchenplan, Steuern. Die Entscheidung triffst du.'),
+      h('p', { class: 'mute small' }, 'Prüft deine eigenen Regeln mit den Daten, die Depotwatch hat: Geschäftszahlen, Bewertung, Gewicht, Risikoklasse, Radar, Quartalszahlen, Kursverlauf, Tranchenplan, Steuern. Die Entscheidung triffst du.'),
       form, out,
       h('footer', null, h('button', { class: 'btn', type: 'button', onclick: () => close(false) }, 'Schließen')),
     ];
@@ -360,9 +362,33 @@ export async function riskDialog(ctx, p) {
 }
 
 // ------------------------------------------------------------------ thesis
-function thesisCard(s, ctx, key, item) {
+function thesisDraft(s, key) {
   const saved = s.theses[key] || {};
-  const d = draft('thesis:' + key, () => ({ type: saved.type || '', thesis: saved.thesis || '', kill: [...(saved.kill || [])], kpis: [...(saved.kpis || [])], horizon: saved.horizon || '2–5 Jahre', reviewMonths: saved.reviewMonths || 0, reviewDate: saved.reviewDate || '', conviction: saved.conviction || 3, kpiInput: '' }));
+  return draft('thesis:' + key, () => ({ type: saved.type || '', thesis: saved.thesis || '', kill: [...(saved.kill || [])], kpis: [...(saved.kpis || [])], horizon: saved.horizon || '2–5 Jahre', reviewMonths: saved.reviewMonths || 0, reviewDate: saved.reviewDate || '', conviction: saved.conviction || 3, kpiInput: '' }));
+}
+const editThesis = new Set();
+/** A saved thesis to read: reasons, kill criteria with their state, what is next. */
+function thesisView(s, ctx, key, saved) {
+  const auto = saved.autoKill?.results || {}, manual = saved.killStatus || {}, due = saved.reviewDate && saved.reviewDate <= s.today;
+  const MARK = { ok: ['good', '✓', 'unberührt'], wackelt: ['warn', '!', 'wackelt'], verletzt: ['bad', '✕', 'eingetreten'] };
+  return card('Investment-These', h('span', { class: 'actions' },
+    h('button', { class: 'btn small' + (due ? ' primary' : ''), type: 'button', onclick: () => reviewModal(ctx, key, saved) }, 'Überprüfen'),
+    s.hasApiKey ? h('button', { class: 'btn small', type: 'button', title: 'Claude sucht die stärksten Gegenargumente', onclick: () => devilModal(ctx, key, thesisDraft(s, key)) }, icon('devil'), 'Gegenargumente') : null,
+    h('button', { class: 'btn small', type: 'button', onclick: () => { drafts.delete('thesis:' + key); editThesis.add(key); ctx.rerender(); } }, 'Bearbeiten')),
+  due ? h('div', { class: 'notice small', style: { marginBottom: '12px' } }, 'Die Überprüfung ist fällig. Geh die Kill-Kriterien einmal durch.') : null,
+  h('div', { class: 'th-meta' }, saved.type ? h('span', { class: 'tag' }, thesisTemplate(saved.type)?.name || saved.type) : null, h('span', { class: 'st', title: `Überzeugung ${saved.conviction || 3} von 5` }, '★'.repeat(saved.conviction || 3), h('span', { style: { color: 'var(--line)' } }, '★'.repeat(5 - (saved.conviction || 3)))), saved.horizon ? h('span', null, saved.horizon) : null,
+    saved.lastOutcome ? h('span', null, `zuletzt ${saved.lastOutcome}${saved.lastReview ? ` am ${date(saved.lastReview)}` : ''}`) : null, saved.reviewDate ? h('span', null, `nächste Überprüfung ${date(saved.reviewDate)}`) : null),
+  h('p', { class: 'th-text' }, saved.thesis),
+  h('h3', { class: 'th-sub' }, 'Kill-Kriterien'),
+  saved.kill?.length ? h('ul', { class: 'th-kill' }, saved.kill.map((k) => { const st = manual[k] && manual[k] !== 'ok' ? manual[k] : ['ok', 'wackelt', 'verletzt'].includes(auto[k]?.status) ? auto[k].status : null, m = MARK[st]; return h('li', null, h('span', { class: 'mk ' + (m ? m[0] : 'none'), title: m ? m[2] : 'prüfst du selbst' }, m ? m[1] : '?'), h('span', null, k), auto[k]?.text && auto[k].status !== 'unbekannt' ? h('small', null, auto[k].text) : m ? null : h('small', null, 'prüfst du selbst bei der Überprüfung')); }))
+    : h('p', { class: 'mute small' }, 'Noch keine. Woran würdest du merken, dass du falsch liegst?'),
+  saved.kpis?.length ? [h('h3', { class: 'th-sub' }, 'Darauf achtest du'), h('div', { class: 'chips' }, saved.kpis.map((k) => h('span', { class: 'chip on' }, k)))] : null);
+}
+
+export function thesisCard(s, ctx, key, item) {
+  const saved = s.theses[key] || {};
+  if (saved.thesis && !editThesis.has(key)) return thesisView(s, ctx, key, saved);
+  const d = thesisDraft(s, key);
   if (!d.kill.length || d.kill[d.kill.length - 1]) d.kill.push('');
   const tpl = thesisTemplate(d.type);
   const suggested = suggestTemplate(item);
@@ -388,7 +414,7 @@ function thesisCard(s, ctx, key, item) {
   const killSuggestions = (tpl?.kill || []).filter((x) => !d.kill.includes(x));
   const kpiSuggestions = (tpl?.kpis || []).filter((x) => !d.kpis.includes(x));
   const due = saved.reviewDate && saved.reviewDate <= s.today;
-  const devil = (s.hasApiKey || ctx.api.demo) && saved.thesis;
+  const devil = s.hasApiKey && saved.thesis;
   return card('Investment-These', h('span', { class: 'actions' },
     saved.thesis ? h('button', { class: 'btn small' + (due ? ' primary' : ''), type: 'button', onclick: () => reviewModal(ctx, key, saved) }, 'Überprüfen') : null,
     devil ? h('button', { class: 'btn small', type: 'button', title: 'Claude sucht die stärksten Gegenargumente', onclick: () => devilModal(ctx, key, d) }, icon('devil'), 'Gegenargumente') : null),
@@ -419,8 +445,9 @@ function thesisCard(s, ctx, key, item) {
       h('div', { class: 'actions' },
         h('button', { class: 'btn primary', type: 'button', onclick: async () => {
           const ok = await attempt(() => ctx.api.saveThesis(key, { ...d, kill: d.kill.filter(Boolean), killStatus: saved.killStatus }), 'These gespeichert');
-          if (ok !== undefined) drafts.delete('thesis:' + key);
+          if (ok !== undefined) { drafts.delete('thesis:' + key); editThesis.delete(key); ctx.rerender(); }
         } }, 'These speichern'),
+        saved.thesis ? h('button', { class: 'btn', type: 'button', onclick: () => { drafts.delete('thesis:' + key); editThesis.delete(key); ctx.rerender(); } }, 'Abbrechen') : null,
         h('span', { class: 'mute small' }, 'Der Entscheidungs-Check prüft, ob These und Kill-Kriterien vorhanden sind.'))));
 }
 
@@ -471,6 +498,7 @@ async function devilModal(ctx, key, d) {
         h('div', { class: 'split' }, h('b', null, k.criterion), h('span', { class: 'tag ' + (k.measurable ? 'good' : 'warn') }, k.measurable ? 'messbar' : 'unscharf')),
         k.suggestion && k.suggestion !== k.criterion ? h('div', { class: 'actions small' }, h('span', null, 'Vorschlag: ' + k.suggestion), h('button', { class: 'link small', type: 'button', onclick: (e) => {
           const i = d.kill.indexOf(k.criterion);
+          editThesis.add(key);
           if (i > -1) d.kill[i] = k.suggestion; else d.kill.splice(Math.max(0, d.kill.length - 1), 0, k.suggestion);
           e.target.textContent = 'übernommen ✓';
           e.target.disabled = true;
@@ -495,45 +523,39 @@ async function devilModal(ctx, key, d) {
 }
 
 // ------------------------------------------------------------------ journal
-function journalCard(s, ctx, key, item, plan) {
+export function journalCard(s, ctx, key) {
   const entries = s.journal.filter((j) => j.key === key);
-  const d = draft('journal:' + key, () => ({ text: '', kind: 'note', template: '', outcome: '' }));
-  const p = s.positions.find((x) => x.key === key);
-  const useTemplate = async (t) => {
-    if (d.text.trim() && !(await confirmBox('Text ersetzen?', 'Der Entwurf wird durch die Vorlage ersetzt.', 'Ersetzen'))) return;
-    const dg = t.id === 'earnings' && item.assetClass === 'STOCK' ? await ctx.api.earningsDigest(key).catch(() => null) : null;
-    const reaction = t.id === 'earnings' && !dg?.points?.length ? await ctx.api.earningsReaction(key).catch(() => null) : null;
-    const text = dg?.points?.length ? dg.text : t.text({ name: item.name, position: p, plan, earnings: p?.earnings, thesis: s.theses[key], reaction, drawdown: p?.risk?.fromHigh });
-    Object.assign(d, { text, kind: t.kind, template: t.id, outcome: '' });
-    ctx.rerender();
-  };
-  const c = card('Journal', null,
-    h('div', { class: 'form', style: { marginBottom: '14px' } },
-      h('div', { class: 'chips' }, h('span', { class: 'small mute' }, 'Vorlage:'), JOURNAL_TEMPLATES.filter((t) => t.id !== 'notiz').map((t) => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(d.template === t.id), onclick: () => useTemplate(t) }, t.name))),
-      h('textarea', { value: d.text, rows: d.text.split('\n').length > 6 ? 12 : 4, placeholder: 'Gedanken, Erwartungen, Gründe für Kauf oder Verkauf … Später siehst du, ob du richtig lagst.', 'aria-label': 'Journaleintrag', oninput: (e) => { d.text = e.target.value; } }),
-      h('div', { class: 'actions' },
-        h('select', { 'aria-label': 'Art', onchange: (e) => { d.kind = e.target.value; ctx.rerender(); } }, [['note', 'Notiz'], ['review', 'Überprüfung'], ['decision', 'Entscheidung']].map(([v, l]) => h('option', { value: v, selected: d.kind === v }, l))),
-        d.kind === 'review' ? h('select', { 'aria-label': 'Fazit', onchange: (e) => { d.outcome = e.target.value; } }, h('option', { value: '' }, 'Fazit …'), REVIEW_OUTCOMES.map(([v, l]) => h('option', { value: v, selected: d.outcome === v }, l))) : null,
-        h('button', { class: 'btn', type: 'button', onclick: async () => {
-          if (!d.text.trim()) return;
-          const ok = await attempt(() => ctx.api.addJournal({ key, text: d.text, kind: d.kind, template: d.template, outcome: d.outcome }), 'Eintrag gespeichert');
-          if (ok) drafts.delete('journal:' + key);
-        } }, 'Eintragen'))),
-    entries.length ? journalList(entries, ctx) : h('p', { class: 'mute small' }, 'Noch keine Einträge.'));
+  const c = card('Journal', null, journalForm(s, ctx, { fixed: key }), entries.length ? [h('h3', { class: 'je-h' }, 'Deine Einträge'), journalList(entries, ctx)] : null);
   c.id = 'journal-card';
   return c;
 }
 
-const TEMPLATE_NAMES = { kauf: 'Kauf', nachkauf: 'Nachkauf', verkauf: 'Verkauf', earnings: 'Quartalszahlen', halten: 'Rücksetzer', review: 'These geprüft', devil: 'Advocatus Diaboli', 'check-buy': 'Kauf-Check', 'check-sell': 'Verkaufs-Check' };
+/** What the company view can hand over to thesis and journal of this stock. */
+export function companyOpts(s, ctx, key) {
+  const show = (tab) => { if (/^W:/.test(key)) ctx.go('company', key + '/' + tab); else { tabs.set(key, tab); ctx.rerender(); } };
+  return {
+    kills: s.theses[key]?.kill || [],
+    onKill: async (k) => {
+      const saved = s.theses[key];
+      if (saved?.thesis || saved?.kill?.length) { if (!(saved.kill || []).includes(k)) await attempt(() => ctx.api.saveThesis(key, { ...saved, kill: [...(saved.kill || []), k] }), 'In deine These übernommen'); drafts.delete('thesis:' + key); } else { const d = thesisDraft(s, key); if (!d.kill.includes(k)) d.kill.splice(Math.max(0, d.kill.filter(Boolean).length), 0, k); toast('Liegt im Entwurf deiner These.'); }
+    },
+    onJournal: (text, title) => { prefillJournal(key, { text, title, occ: 'notiz' }); show('thesis'); focusJournal(); },
+    onThesis: (text, kill) => { const d = thesisDraft(s, key); d.thesis = d.thesis.trim() ? `${d.thesis.trimEnd()}\n\n${text}` : text; for (const k of kill) if (!d.kill.includes(k)) d.kill.splice(d.kill.filter(Boolean).length, 0, k); editThesis.add(key); show('thesis'); toast('Entwurf der These ist ausgefüllt. Lies ihn durch und speichere ihn.'); },
+  };
+}
 
-export function journalList(entries, ctx, names) {
-  const KIND = { note: 'Notiz', review: 'Überprüfung', decision: 'Entscheidung' };
-  return h('div', { class: 'journal' }, entries.map((j) => h('div', { class: 'entry ' + j.kind },
-    h('div', { class: 'when' }, date(j.date), h('span', { class: 'tag' }, TEMPLATE_NAMES[j.template] || KIND[j.kind] || 'Notiz'),
-      j.outcome ? h('span', { class: 'tag ' + (j.outcome === 'gebrochen' ? 'bad' : j.outcome === 'geschwächt' ? 'warn' : 'good') }, 'These ' + j.outcome) : null,
-      names && j.key ? h('button', { class: 'link small', type: 'button', onclick: () => ctx.go('position', j.key) }, names[j.key] || j.key) : null,
-      h('button', { class: 'link small', type: 'button', style: { marginLeft: 'auto' }, onclick: async () => { if (await confirmBox('Eintrag löschen?', 'Der Journaleintrag wird gelöscht.', 'Löschen', true)) attempt(() => ctx.api.deleteJournal(j.id)); } }, 'Löschen')),
-    h('p', null, j.text))));
+function focusJournal() { setTimeout(() => { const el = document.getElementById('journal-card'); el?.scrollIntoView({ behavior: 'smooth', block: 'start' }); el?.querySelector('textarea')?.focus(); }, 80); }
+
+/** Line over days to years, or candles with indicators. */
+export function priceArea(ctx, { key, symbol, name, base }) {
+  const kind = kinds.get(key) || 'line';
+  const sw = seg([['line', 'Linie'], ['candles', 'Kerzen & Indikatoren']], kind, (k) => { kinds.set(key, k); ctx.rerender(); }, 'Chart');
+  if (kind === 'line') return h('div', { class: 'pa' }, h('div', { class: 'pa-sw' }, sw), chartCard({ key, title: 'Kurs', base }));
+  const box = h('div');
+  const chart = priceChart({ symbol, name });
+  box.append(chart);
+  if (!/^W:/.test(key)) ctx.api.listTransactions({ key }).then((l) => priceChart({ symbol, name, trades: l.filter((t) => t.type === 'BUY' || t.type === 'SELL') })).catch(() => {});
+  return h('div', { class: 'pa' }, h('div', { class: 'pa-sw' }, sw), card('Kurs', null, box));
 }
 
 export function txTable(list, B) {

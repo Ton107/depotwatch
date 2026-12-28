@@ -27,11 +27,11 @@ export function render(root, s, ctx) {
     h('div', { class: 'page-head' }, h('h1', null, 'Übersicht'), h('div', { class: 'grow' }),
       s.settings.account ? h('span', { class: 'tag' }, 'Konto: ' + s.settings.account) : null),
     h('div', { class: 'kpis' },
-      kpi('Depotwert', money(t.value, B), `Einstand ${money(t.cost, B)}${t.unpriced ? ` · ${t.unpriced} ohne Kurs` : ''}`, '', 'hero'),
-      kpi('Heute', pct(t.dayPct), t.session
+      kpi('Depotwert', h('span', { 'data-live': 't:value' }, money(t.value, B)), `Einstand ${money(t.cost, B)}${t.unpriced ? ` · ${t.unpriced} ohne Kurs` : ''}`, '', 'hero'),
+      kpi('Heute', h('span', { class: cls(t.dayAbs), 'data-live': 't:dayPct' }, pct(t.dayPct)), t.session
         ? `Börsen noch zu · ${new Date(t.session.day + 'T12:00:00').toLocaleDateString('de-DE', { weekday: 'short' }).replace('.', '')} ${pct(t.session.pct)}`
-        : money(t.dayAbs, B, { sign: true }), cls(t.dayAbs)),
-      kpi('Seit Kauf', pct(t.unrealPct), money(t.unreal, B, { sign: true }), cls(t.unreal)),
+        : h('span', { 'data-live': 't:dayAbs' }, money(t.dayAbs, B, { sign: true }))),
+      kpi('Seit Kauf', h('span', { class: cls(t.unreal), 'data-live': 't:unrealPct' }, pct(t.unrealPct)), h('span', { 'data-live': 't:unreal' }, money(t.unreal, B, { sign: true }))),
       kpi(`Realisiert ${year}`, money(t.realizedYear, B, { sign: true }), `gesamt ${money(t.realizedAll, B, { sign: true })}`, cls(t.realizedYear)),
       kpi(`Dividenden & Zinsen ${year}`, money(t.dividendsYear + t.interestYear, B), `Dividenden gesamt ${money(t.dividendsAll, B)}`)),
   );
@@ -131,10 +131,10 @@ export function positionsTable(s, ctx) {
         h('td', null, h('div', { class: 'namecell' }, logo(p), h('div', null, h('b', null, p.name), h('span', { class: 'sub' }, `${CLASS_NAMES[p.assetClass] || ''} · ${num(p.shares, 6)} Stück${p.thesis ? ' · These' : ''}`)))),
         h('td', { style: { minWidth: '120px' } }, h('div', { class: 'split small' }, h('span', { class: p.overLimit ? 'down' : '' }, pct(p.weight, { sign: false, decimals: 1 }))),
           h('div', { class: 'bar' + (p.overLimit ? ' warn' : '') }, h('i', { style: { width: Math.min(100, p.weight).toFixed(1) + '%' } }))),
-        h('td', { class: 'r' }, p.priced ? price(p.priceLocal, p.quoteCurrency) : h('span', { class: 'mute' }, 'kein Kurs'), h('span', { class: 'sub' }, `Ø ${price(p.avgCost, B)}`)),
-        h('td', { class: 'r ' + cls(p.dayAbs) }, p.priced ? pct(p.dayPct) : '–', h('span', { class: 'sub' }, p.priced ? money(p.dayAbs, B, { sign: true }) : '')),
-        h('td', { class: 'r ' + cls(p.unreal) }, pct(p.unrealPct), h('span', { class: 'sub' }, money(p.unreal, B, { sign: true }))),
-        h('td', { class: 'r' }, money(p.value, B), h('span', { class: 'sub' }, `Einstand ${money(p.cost, B, { decimals: 0 })}`)),
+        h('td', { class: 'r' }, p.priced ? h('span', { 'data-live': `p:${p.key}:priceLocal`, 'data-cur': p.quoteCurrency }, price(p.priceLocal, p.quoteCurrency)) : h('span', { class: 'mute' }, 'kein Kurs'), h('span', { class: 'sub' }, `Ø ${price(p.avgCost, B)}`)),
+        h('td', { class: 'r' }, p.priced ? h('span', { class: cls(p.dayAbs), 'data-live': `p:${p.key}:dayPct` }, pct(p.dayPct)) : '–', h('span', { class: 'sub' }, p.priced ? h('span', { 'data-live': `p:${p.key}:dayAbs` }, money(p.dayAbs, B, { sign: true })) : '')),
+        h('td', { class: 'r' }, h('span', { class: cls(p.unreal), 'data-live': `p:${p.key}:unrealPct` }, pct(p.unrealPct)), h('span', { class: 'sub' }, h('span', { 'data-live': `p:${p.key}:unreal` }, money(p.unreal, B, { sign: true })))),
+        h('td', { class: 'r' }, h('span', { 'data-live': `p:${p.key}:value` }, money(p.value, B)), h('span', { class: 'sub' }, `Einstand ${money(p.cost, B, { decimals: 0 })}`)),
         h('td', null, riskBadge(p.risk, { short: true })),
         h('td', null, p.radar ? h('span', { class: 'nowrap', title: p.radar.title || '' }, h('i', { class: 'dot ' + p.radar.status }), ' ', h('span', { class: 'small' }, STATUS_NAMES[p.radar.status])) : h('span', { class: 'mute small' }, '–'))))))));
 }

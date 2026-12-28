@@ -73,6 +73,18 @@ module.exports = {
         this.health.earningsTv = { ok: false, at: now, msg: String(e.message || e) };
         diag.push(`TradingView nicht erreichbar (${e.message || e})`);
       }
+      const open = symbols.filter((s) => !found.has(s));
+      if (open.length && this.hasEodhd()) {
+        const S = require('../../services/eodhd'), codes = new Map(open.map((s) => [S.codeOf(s), s]).filter(([c]) => c));
+        try {
+          let n = 0;
+          for (const [code, list] of Object.entries(codes.size ? await S.earnings([...codes.keys()], this.eod()) : {})) {
+            const s = codes.get(code), r = s && E.fromEodhd(list, now);
+            if (r) { recs[s] = E.merge(recs[s], r, now); found.add(s); n++; }
+          }
+          diag.push(`EODHD ${n} von ${open.length}`);
+        } catch (e) { diag.push(`EODHD: ${e.message}`); }
+      }
       const rest = symbols.filter((s) => !found.has(s));
       if (rest.length && this.svc.yahoo.earningsInfo) {
         let ok = 0, err = '';

@@ -36,6 +36,15 @@ const cards = new Map();   // key -> { el, refresh, at }
 
 export function invalidateCharts() { cache.clear(); extra.clear(); for (const c of cards.values()) c.at = 0; }
 
+/** Live prices for the day charts on screen. */
+export function tickCharts(patch, s) {
+  for (const [key, c] of cards) {
+    if (!c.el.isConnected) continue;
+    if (key === 'portfolio') c.tick?.(patch.totals.value, patch.at);
+    else { const p = s.positions.find((x) => x.key === key); if (p && patch.rows[key]) c.tick?.(patch.rows[key].priceLocal, patch.at); }
+  }
+}
+
 const DAY = 864e5;
 const dayLabel = (day, opts = { day: 'numeric', month: 'short', year: 'numeric' }) => new Date(day + 'T12:00:00Z').toLocaleDateString('de-DE', opts);
 
@@ -491,7 +500,21 @@ export function chartCard(o) {
       h('div', { class: 'grow' }), modeWrap, segWrap),
     compareRow,
     box, h('div', { class: 'chart-foot' }, legend, h('div', { class: 'chart-foot-right' }, toggles, noteBtn)), note, eventList);
-  cards.set(o.key, { el, refresh, at: Date.now() });
+  /** A live price moves the end of today's line; not while somebody reads or measures in the chart. */
+  function tick(v, at) {
+    const pts = current?.d?.points;
+    if (p.range !== '1D' || !pts?.length || !(v > 0) || !el.isConnected) return;
+    const last = pts[pts.length - 1];
+    if (at < last.t || !(last.v > 0) || Math.abs(v / last.v - 1) > 0.2) return;
+    const next = { ...last, t: at, v, ...(Number.isFinite(last.r) ? { r: ((1 + last.r / 100) * (v / last.v) - 1) * 100 } : {}) };
+    if (Math.floor(at / 60e3) > Math.floor(last.t / 60e3)) pts.push(next); else pts[pts.length - 1] = next;
+    if (current.d.session) delete current.d.session; // trading has begun
+    if (Date.now() - drawn < 2500 || box.matches(':hover')) return;
+    drawn = Date.now();
+    draw();
+  }
+  let drawn = 0;
+  cards.set(o.key, { el, refresh, tick, at: Date.now() });
   if (cards.size > 12) cards.delete(cards.keys().next().value);
   return el;
 }

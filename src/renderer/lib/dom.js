@@ -20,11 +20,14 @@ export function h(tag, attrs, ...kids) {
   return el;
 }
 
+/** Numbers stay on one line with their unit: "4,7 %", "163,7 Mrd. $". */
+export const nb = (text) => String(text).replace(/(\d) (?=(%|€|\$|£|CHF|Mrd|Mio|Bio|Punkte|Pkt|Stück|US-Cent|Uhr|Min|Std|Tage|Jahre?\b|von \d))/g, '$1\u00a0').replace(/(Mrd\.|Mio\.|Bio\.) (?=[€$£])/g, '$1\u00a0');
+
 function append(el, kids) {
   for (const k of kids) {
     if (k === null || k === undefined || k === false || k === true) continue;
     if (Array.isArray(k)) append(el, k);
-    else el.append(k instanceof Node ? k : String(k));
+    else el.append(k instanceof Node ? k : nb(k));
   }
 }
 
@@ -69,6 +72,10 @@ const ICONS = {
   devil: 'M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM6 6L4 2.5M18 6l2-3.5M9 12h.01M15 12h.01M9.5 16c1.5 1 3.5 1 5 0',
   setup: 'M4 20l10-10M14 10l2-2M17 3v3M20 6h-3M19 11v2M20 12h-2M10 3v2M11 4H9',
   back: 'M15 18l-6-6 6-6',
+  companies: 'M4 20V9l5-3v14M9 20V4l6 3v13M15 20v-9l5 2v7M2 20h20',
+  ideas: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.8 10.6c.7.6 1 1.3 1 2.1V16h5.6v-.3c0-.8.3-1.5 1-2.1A6 6 0 0 0 12 3z',
+  macro: 'M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9s1.2-6.4 3.7-9z',
+  claude: 'M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9',
 };
 export function icon(name) {
   const svg = h('svg:svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });

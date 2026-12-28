@@ -5,6 +5,7 @@ const news = require('./news');
 const claude = require('./claude');
 const logos = require('./logos');
 const updates = require('./updates');
+const sec = require('./sec');
 const { request } = require('./http');
 const { pool, getJson } = require('./http');
 
@@ -16,4 +17,4 @@ async function forexfactory() {
   return all;
 }
 
-module.exports = { yahoo, tradingview, news, claude, logos, updates, pool, forexfactory, providerHttp: request };
+module.exports = { yahoo, tradingview, news, claude, logos, updates, sec, pool, forexfactory, providerHttp: request };

@@ -1,11 +1,14 @@
 import { h, clear } from '../lib/dom.js';
 import { pct, price, date, cls } from '../lib/format.js';
-import { attempt, logo, card, confirmBox, modal } from '../lib/ui.js';
+import { attempt, logo, card, confirmBox, modal, seg } from '../lib/ui.js';
 import { WATCH_TEMPLATE } from '../lib/templates.js';
 import { securityPicker } from '../lib/picker.js';
 import { decisionModal, planModal, planCard } from './position.js';
+import { openCompany } from './company.js';
+import { watchFigures } from './companies.js';
 
 const form = { query: '', symbol: '', name: '', isin: '', pick: null, quote: null, reason: '', decision: 'beobachten', target: '' };
+let mode = 'prices';
 const DECISION = { beobachten: 'Beobachten', verworfen: 'Bewusst nicht gekauft', gekauft: 'Gekauft' };
 
 export function render(root, s, ctx) {
@@ -31,7 +34,9 @@ export function render(root, s, ctx) {
     },
   });
 
-  root.append(card('Idee hinzufügen', null, h('div', { class: 'form' },
+  // the rest of the form appears with the first letter
+  const started = Boolean(form.pick || form.query.trim() || form.reason.trim());
+  root.append(card('Idee hinzufügen', null, h('div', { class: 'form' + (started ? '' : ' first') },
     chosen || picker,
     h('label', { class: 'field' }, h('span', { class: 'split' }, 'Warum interessant, warum (noch) nicht gekauft?', h('button', { class: 'link small', type: 'button', onclick: () => { if (!form.reason.trim()) { form.reason = WATCH_TEMPLATE; ctx.rerender(); } } }, 'Vorlage einfügen')),
       h('textarea', { value: form.reason, rows: form.reason.split('\n').length > 4 ? 8 : 3, oninput: (e) => { form.reason = e.target.value; } })),
@@ -49,24 +54,28 @@ export function render(root, s, ctx) {
     h('p', { class: 'mute small' }, 'Mit einer Kaufmarke meldet sich Depotwatch, sobald der Kurs darunter fällt. Für einen Einstieg in Schritten gibt es den Tranchenplan.'))));
 
   if (!s.watchlist.length) { root.append(h('p', { class: 'mute' }, 'Noch keine Einträge.')); return; }
+  const open = (w) => { const own = s.positions.find((p) => p.symbol === w.symbol); openCompany(ctx, { id: `W:${w.symbol}`, key: own?.key || '' }); };
+  if (s.watchlist.length > 0) root.append(h('div', { class: 'co-bar' }, seg([['prices', 'Kurse und Entscheidungen'], ['figures', 'Kennzahlen']], mode, (m) => { mode = m; ctx.rerender(); }, 'Ansicht')));
+  if (mode === 'figures') { watchFigures(root, s, ctx); return; }
   root.append(h('section', { class: 'card flush' }, h('div', { class: 'tablewrap' }, h('table', null,
-    h('thead', null, h('tr', null, h('th', null, 'Wert'), h('th', null, 'Entscheidung'), h('th', { class: 'r' }, 'Kurs'), h('th', { class: 'r' }, 'Heute'), h('th', { class: 'r' }, 'Seit Aufnahme'), h('th', { class: 'r' }, 'Kaufmarke'), h('th', null, ''))),
+    h('thead', null, h('tr', null, h('th', null, 'Wert'), h('th', null, 'Entscheidung'), h('th', { class: 'r' }, 'Kurs'), h('th', { class: 'r' }, 'Heute'), h('th', { class: 'r' }, 'Seit Aufnahme'), h('th', { class: 'r' }, 'Kaufmarke'))),
     h('tbody', null, s.watchlist.map((w) => {
       const plan = (s.plans || []).find((p) => !p.key && p.symbol === w.symbol);
       return h('tr', null,
-        h('td', { class: 'wl-name' }, h('div', { class: 'namecell' }, logo(w), h('div', null, h('b', null, w.name), h('span', { class: 'sub' }, `${w.symbol} · seit ${date(w.addedAt)}`),
-          w.reason ? h('span', { class: 'wl-reason', title: w.reason }, w.reason.slice(0, 220)) : null))),
-        h('td', null, h('select', { 'aria-label': 'Entscheidung', style: { minWidth: '200px' }, onchange: (e) => attempt(() => ctx.api.watchUpdate(w.id, { decision: e.target.value })) }, Object.entries(DECISION).map(([v, l]) => h('option', { value: v, selected: w.decision === v }, l)))),
-        h('td', { class: 'r' }, price(w.price, w.currency), h('span', { class: 'sub' }, w.priceAtAdd ? `bei Aufnahme ${price(w.priceAtAdd, w.currency)}` : '')),
-        h('td', { class: 'r ' + cls(w.dayPct) }, pct(w.dayPct)),
-        h('td', { class: 'r ' + cls(w.sinceAddPct) }, pct(w.sinceAddPct),
-          w.decision === 'verworfen' && Number.isFinite(w.sinceAddPct) && Math.abs(w.sinceAddPct) >= 0.05 ? h('span', { class: 'sub' }, w.sinceAddPct < 0 ? 'Draußenbleiben war richtig' : 'Wäre gestiegen') : null),
-        h('td', { class: 'r' }, w.targetPrice ? h('span', { class: w.targetHit ? 'up' : '' }, price(w.targetPrice, w.currency), w.targetHit ? h('span', { class: 'sub' }, 'erreicht') : w.price ? h('span', { class: 'sub' }, `noch ${pct((w.targetPrice / w.price - 1) * 100, { decimals: 1 })}`) : null) : h('span', { class: 'mute' }, '–')),
-        h('td', { class: 'r' }, h('div', { class: 'wl-acts' },
+        h('td', { class: 'wl-name' }, h('div', { class: 'namecell' }, logo(w), h('div', null, h('button', { class: 'link name', type: 'button', title: 'Geschäftszahlen, Bewertung, Nachrichten', onclick: () => open(w) }, h('b', null, w.name)), h('span', { class: 'sub' }, `${w.symbol} · seit ${date(w.addedAt)}`),
+          w.reason ? h('span', { class: 'wl-reason', title: w.reason }, w.reason.slice(0, 220)) : null,
+          h('div', { class: 'wl-acts' },
+          h('button', { class: 'link small', type: 'button', onclick: () => open(w) }, 'Fundamental'),
           h('button', { class: 'link small', type: 'button', onclick: () => decisionModal(ctx, { symbol: w.symbol, watchId: w.id, name: w.name, side: 'buy' }) }, 'Kauf prüfen'),
           h('button', { class: 'link small', type: 'button', onclick: () => planModal(ctx, { plan, symbol: w.symbol, name: w.name, currency: w.currency, price: w.price }) }, plan ? 'Plan' : 'Tranchenplan'),
           h('button', { class: 'link small', type: 'button', onclick: () => editDialog(ctx, w) }, 'Bearbeiten'),
-          h('button', { class: 'link small', type: 'button', onclick: async () => { if (await confirmBox('Entfernen?', `${w.name} aus der Watchlist entfernen?`, 'Entfernen', true)) attempt(() => ctx.api.watchRemove(w.id)); } }, 'Entfernen'))));
+          h('button', { class: 'link small', type: 'button', onclick: async () => { if (await confirmBox('Entfernen?', `${w.name} aus der Watchlist entfernen?`, 'Entfernen', true)) attempt(() => ctx.api.watchRemove(w.id)); } }, 'Entfernen'))))),
+        h('td', null, h('select', { 'aria-label': 'Entscheidung', style: { minWidth: '200px' }, onchange: (e) => attempt(() => ctx.api.watchUpdate(w.id, { decision: e.target.value })) }, Object.entries(DECISION).map(([v, l]) => h('option', { value: v, selected: w.decision === v }, l)))),
+        h('td', { class: 'r' }, h('span', { 'data-live': `w:${w.id}:price`, 'data-cur': w.currency }, price(w.price, w.currency)), h('span', { class: 'sub' }, w.priceAtAdd ? `bei Aufnahme ${price(w.priceAtAdd, w.currency)}` : '')),
+        h('td', { class: 'r' }, h('span', { class: cls(w.dayPct), 'data-live': `w:${w.id}:dayPct` }, pct(w.dayPct))),
+        h('td', { class: 'r ' + cls(w.sinceAddPct) }, pct(w.sinceAddPct),
+          w.decision === 'verworfen' && Number.isFinite(w.sinceAddPct) && Math.abs(w.sinceAddPct) >= 0.05 ? h('span', { class: 'sub' }, w.sinceAddPct < 0 ? 'Draußenbleiben war richtig' : 'Wäre gestiegen') : null),
+        h('td', { class: 'r' }, w.targetPrice ? h('span', { class: w.targetHit ? 'up' : '' }, price(w.targetPrice, w.currency), w.targetHit ? h('span', { class: 'sub' }, 'erreicht') : w.price ? h('span', { class: 'sub' }, `noch ${pct((w.targetPrice / w.price - 1) * 100, { decimals: 1 })}`) : null) : h('span', { class: 'mute' }, '–')));
     }))))));
 
   const plans = (s.plans || []).filter((p) => !p.key && s.watchlist.some((w) => w.symbol === p.symbol));

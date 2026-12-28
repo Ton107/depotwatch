@@ -34,6 +34,14 @@ const NOTES_SCHEMA = {
   required: ['notes'],
 };
 
+/** Price before or after the regular US session, from the live stream. */
+function extended(q) {
+  const x = q?.ext;
+  if (!x || !(x.price > 0) || !(q.price > 0) || Date.now() - x.time > 12 * 3600e3) return null;
+  const hour = Number(new Date(x.time).toLocaleString('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }));
+  return { price: x.price, pct: (x.price / q.price - 1) * 100, label: hour < 10 ? 'vorbörslich' : 'nachbörslich', time: x.time };
+}
+
 class Engine extends EventEmitter {
   /**
    * @param {object} deps
@@ -83,6 +91,7 @@ class Engine extends EventEmitter {
     this.earningsManual = s.get('earnings-manual', {});
     this.risk = s.get('cache-risk', { day: null, byKey: {} });
     this.fund = null; // company figures, loaded on first use (features/fundamentals)
+    this._company = null; this._cnotes = null; this._insights = null; // features/company
     // earnings used to live in the calendar cache; they are built from the earnings cache now
     if (Array.isArray(this.calendar.events)) this.calendar.events = this.calendar.events.filter((e) => e.kind !== 'earnings');
     this.recompute();
@@ -248,6 +257,7 @@ class Engine extends EventEmitter {
     });
     if (!online) return local;
     let web = [];
+    const wide = this.hasEodhd() ? this.searchEodhd(query, logoOf).catch(() => []) : Promise.resolve([]);
     try {
       const isin = catalog.isIsin(query.toUpperCase()) ? query.toUpperCase() : '';
       const cls = (t) => (t === 'ETF' || t === 'MUTUALFUND' ? 'FUND' : t === 'CRYPTOCURRENCY' ? 'CRYPTO' : 'STOCK');
@@ -259,7 +269,22 @@ class Engine extends EventEmitter {
         });
     } catch { /* offline: the local list is enough */ }
     const have = new Set(local.map((e) => e.symbol).filter(Boolean));
-    return [...local, ...web.filter((w) => !have.has(w.symbol))].slice(0, 14);
+    const out = [...local];
+    for (const w of [...web, ...(await wide)]) {
+      const same = out.find((x) => x.symbol && x.symbol === w.symbol);
+      if (same) { if (!same.isin && w.isin) same.isin = w.isin; continue; }
+      if (!have.has(w.symbol)) { have.add(w.symbol); out.push(w); }
+    }
+    return out.slice(0, 16);
+  }
+
+  /** Every stock and fund EODHD knows, with ISIN; the main listing of a company comes first. */
+  async searchEodhd(query, logoOf) {
+    const E = require('../services/eodhd');
+    const cls = (t) => (/etf|fund/i.test(t) ? 'FUND' : /stock|share|adr|gdr/i.test(t) ? 'STOCK' : '');
+    return (await E.search(query, this.eod())).filter((r) => cls(r.type)).map((r) => ({ ...r, symbol: E.toYahoo(r.code, r.exchange) })).filter((r) => r.symbol)
+      .sort((a, b) => Number(Boolean(b.primary)) - Number(Boolean(a.primary)))
+      .map((r) => { const domain = guessDomain(r.name, r.isin, cls(r.type)); return { name: r.name, isin: r.isin || '', wkn: catalog.wknOf(r.isin), symbol: r.symbol, assetClass: cls(r.type), key: r.isin || r.symbol, exchange: r.exchange, domain, logo: logoOf(domain), source: 'EODHD' }; });
   }
 
   /** Latest price for a picked security, in its currency and in the base currency. */
@@ -278,10 +303,10 @@ class Engine extends EventEmitter {
   }
 
   // ------------------------------------------------------------------ quotes
-  /** Quote with today's five-minute prices; what trades around the clock needs yesterday too. */
+  /** Quote with today's prices minute by minute; what trades around the clock needs yesterday too (five-minute steps). */
   async fetchDay(symbol) {
     const round = D.is24h(symbol, this.quotes[symbol]?.type);
-    const q = await this.svc.yahoo.chart(symbol, round ? '5d' : '1d', '5m');
+    const q = await this.svc.yahoo.chart(symbol, round ? '5d' : '1d', round ? '5m' : '1m');
     if (!q) return q;
     let points = q.points.map((p) => [p[0], p[1]]);
     let { prevClose } = q;
@@ -292,7 +317,15 @@ class Engine extends EventEmitter {
       points = first < 0 ? points.slice(-1) : points.slice(Math.max(0, first - 1));
       if (points.length) prevClose = points[0][1];
     }
-    return { ...q, prevClose, points: downsample(points, 300), fetched: Date.now() };
+    return this.keepLive(symbol, { ...q, prevClose, points: downsample(points, 1000), fetched: Date.now() });
+  }
+
+  /** A trade from the live stream is newer than the refreshed quote: keep it and the minutes since then. */
+  keepLive(symbol, q) {
+    const old = this.quotes[symbol];
+    if (!old?.live || !(old.live.time > (q.time || 0)) || old.currency !== q.currency) return q;
+    const last = q.points[q.points.length - 1]?.[0] || 0;
+    return { ...q, price: old.live.price, time: old.live.time, live: old.live, ...(old.ext ? { ext: old.ext } : {}), points: [...q.points, ...(old.points || []).filter((p) => p[0] > last)] };
   }
 
   async refreshQuotes() {
@@ -317,6 +350,8 @@ class Engine extends EventEmitter {
       const p = fxPair(this.base, q.currency);
       if (p && !this.quotes[p]) newPairs.add(p);
     });
+    const gaps = all.filter((_, i) => !res[i]);
+    if (gaps.length) ok += await this.quoteFallback(gaps).catch(() => 0);
     if (newPairs.size) {
       const fx = await this.svc.pool([...newPairs].map((s) => () => this.fetchDay(s)), 4);
       [...newPairs].forEach((s, i) => { if (fx[i]) this.quotes[s] = fx[i]; });
@@ -334,6 +369,34 @@ class Engine extends EventEmitter {
     this.checkPlans();
     this.checkWatchTargets();
     this.changed();
+  }
+
+  /** Quotes with a short delay from EODHD for symbols the main source did not deliver; returns how many. */
+  async quoteFallback(symbols) {
+    if (!this.hasEodhd()) return 0;
+    const { resolve, quotes } = require('../services/eodhd');
+    const map = new Map(symbols.filter((s) => this.quotes[s]?.currency).map((s) => [resolve(s)?.code, s]).filter(([c]) => c && !c.endsWith('.CC')));
+    if (!map.size) return 0;
+    const got = await quotes([...map.keys()], this.eod());
+    let n = 0;
+    for (const [code, q] of Object.entries(got)) {
+      const s = map.get(code), old = s && this.quotes[s];
+      if (!old || !(q.price > 0) || (q.time || 0) <= (old.time || 0) || q.price / old.price > 1.7 || q.price / old.price < 0.6) continue;
+      this.quotes[s] = { ...old, price: q.price, prevClose: q.prevClose || old.prevClose, time: q.time, points: [...(old.points || []), [q.time, q.price]], fetched: Date.now() };
+      n++;
+    }
+    return n;
+  }
+
+  async dailyFallback(symbol, from, currency) {
+    if (!this.hasEodhd() || !(currency || this.quotes[symbol]?.currency)) return null;
+    const E = require('../services/eodhd'), T = require('../core/technicals');
+    const r = E.resolve(symbol);
+    if (!r || r.kind === 'crypto') return null;
+    try {
+      const bars = T.adjustBars(await E.daily(r.code, from, this.eod()), r.kind === 'stock' ? await E.splits(r.code, this.eod()) : [], { volume: false });
+      return bars.length ? { currency: currency || this.quotes[symbol].currency, series: bars.map((b) => [new Date(b.t).toISOString().slice(0, 10), b.c]) } : null;
+    } catch { return null; }
   }
 
   // ------------------------------------------------------------------ snapshot for the UI
@@ -363,6 +426,7 @@ class Engine extends EventEmitter {
         thesis: Boolean(theses && (theses.thesis || (theses.kill || []).length)),
         reviewDue: Boolean(theses?.reviewDate && theses.reviewDate <= localDay()),
         quoteTime: q?.time || 0,
+        ext: extended(q),
       };
     });
     const total = rows.reduce((a, r) => a + r.value, 0);
@@ -438,6 +502,9 @@ class Engine extends EventEmitter {
       claudeModels: this.svc.claude?.MODELS || [],
       dataSources: this.dataSourcesInfo(),
       update: this.updateInfo(),
+      live: this.liveInfo(),
+      jobs: this.claudeJobs().filter((j) => j.state === 'running').map((j) => ({ id: j.id, title: j.title, startedAt: j.startedAt })),
+      deep: { model: this.deepModel(), depth: this.depthOf() },
       status: this.status,
       empty: this.txs.length === 0,
       accounts: [...new Set(this.txs.map((t) => t.account))],
@@ -519,7 +586,9 @@ class Engine extends EventEmitter {
     // fire and forget: resolve new symbols, load quotes and logos
     (async () => {
       await this.resolveSymbols();
+      this.adoptWatched();
       await this.refreshQuotes();
+      this.liveSync();
       this.scheduleEarnings(500);
       this.scheduleRisk(1500);
       await this.autoDomains();
@@ -543,7 +612,8 @@ class Engine extends EventEmitter {
     if (c && c.from <= fromDay && c.fetched === today) return c;
     // never shorten a cached series: fetch from the earlier of both starts
     const from = c && c.from < fromDay ? c.from : fromDay;
-    const res = await this.svc.yahoo.daily(symbol, from);
+    let res;
+    try { res = await this.svc.yahoo.daily(symbol, from); } catch (e) { res = await this.dailyFallback(symbol, from, c?.currency); if (!res) throw e; }
     this.daily[symbol] = { from, fetched: today, currency: res.currency, series: res.series };
     this.save('cache-daily');
     return this.daily[symbol];
@@ -724,13 +794,14 @@ class Engine extends EventEmitter {
   /** One week back: midnight after the close seven days ago, the same start as the "7 Tage" figure. */
   weekStart() { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - 6); return d.getTime(); }
 
-  /** Half-hour prices of a symbol, kept for ten minutes. */
+  /** Five-minute prices of a symbol, kept for ten minutes. */
   async weekRaw(symbol) {
     this._week ||= new Map();
     const hit = this._week.get(symbol);
     if (hit && Date.now() - hit.at < 10 * 60e3) return hit.raw;
     // five trading days cover the week; what trades every day needs seven
-    const raw = await this.svc.yahoo.chart(symbol, D.is24h(symbol, this.quotes[symbol]?.type) ? '1mo' : '5d', '30m');
+    const round = D.is24h(symbol, this.quotes[symbol]?.type);
+    const raw = await this.svc.yahoo.chart(symbol, round ? '1mo' : '5d', round ? '15m' : '5m');
     this._week.set(symbol, { at: Date.now(), raw });
     return raw;
   }
@@ -752,7 +823,7 @@ class Engine extends EventEmitter {
     return C.inBase(price, major(raw.currency).div, rate);
   }
 
-  /** The last seven days in half-hour steps, with the shares held at each moment. */
+  /** The last seven days in five-minute steps, with the shares held at each moment. */
   async weekChart(key) {
     const now = Date.now();
     const start = this.weekStart();
@@ -776,8 +847,8 @@ class Engine extends EventEmitter {
       if (a) assets[k] = a; else unpriced.push(this.nameOf(k));
     }), 4);
     if (!Object.keys(assets).length) return { kind: 'value', points: [], baseline: 0 };
-    // every half hour in which something traded, plus this moment
-    const times = [...new Set([...Object.values(assets).flatMap((a) => a.times), now])].filter((t) => t % 1800e3 === 0 || t === now).sort((a, b) => a - b);
+    // every five minutes in which something traded, plus this moment
+    const times = [...new Set([...Object.values(assets).flatMap((a) => a.times), now])].filter((t) => t % 300e3 === 0 || t === now).sort((a, b) => a - b);
     let points = C.depotWindow({ txs, assets, times, start });
     const first = points.findIndex((p) => p.v > 0);
     points = first < 0 ? [] : points.slice(first);
@@ -916,6 +987,14 @@ class Engine extends EventEmitter {
         diag.push(`TradingView: ${macro.length} Makro-Termine`);
         this.health.macro = { ok: true, at: Date.now(), msg: `${macro.length} Termine (TradingView)` };
       } catch (e) { diag.push(`TradingView nicht erreichbar (${e.message})`); this.health.macro = { ok: false, at: Date.now(), msg: String(e.message || e) }; }
+      if (!macro.length && this.hasEodhd()) {
+        const { economicEvents } = require('../services/eodhd');
+        const countries = this.settings.calendar.countries || ['US', 'EU', 'DE', 'JP', 'GB', 'CN'], day = (ms) => new Date(ms).toISOString().slice(0, 10);
+        const rows = (await Promise.all(countries.map((c) => economicEvents(c, day(from.getTime()), day(from.getTime() + 31 * 864e5), this.eod()).catch(() => [])))).flat();
+        macro = cal.fromEodhd(rows, { countries });
+        diag.push(`EODHD: ${macro.length} Makro-Termine`);
+        if (macro.length) this.health.macro = { ok: true, at: Date.now(), msg: `${macro.length} Termine (EODHD)` };
+      }
       if (!macro.length && this.svc.forexfactory) {
         try { macro = cal.fromForexFactory(await this.svc.forexfactory()); diag.push(`Forex Factory: ${macro.length}`); } catch (e) { diag.push(`Forex Factory nicht erreichbar (${e.message})`); }
       }
@@ -1068,12 +1147,30 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
       kind: ['note', 'review', 'decision'].includes(e.kind) ? e.kind : 'note', text: String(e.text || '').trim().slice(0, 6000),
       ...(e.template ? { template: String(e.template).slice(0, 30) } : {}),
       ...(['bestätigt', 'geschwächt', 'gebrochen'].includes(e.outcome) ? { outcome: e.outcome } : {}),
+      ...(e.occasion ? { occasion: String(e.occasion).slice(0, 30) } : {}),
+      ...(e.title ? { title: String(e.title).trim().slice(0, 120) } : {}),
     };
     if (!item.text) throw new Error('Leerer Eintrag');
+    // an entry of today keeps the figures of today, so later you see what you knew
+    if (item.key && localDay(Date.parse(item.date)) === localDay()) {
+      const f = this.figuresNow(item.key);
+      if (f) item.figures = f; else this.fillFigures(item);
+    }
     this.journal.push(item);
     this.save('journal');
     this.changed();
     return item;
+  }
+
+  updateJournal(id, patch = {}) {
+    const j = this.journal.find((x) => x.id === id);
+    if (!j) throw new Error('Eintrag nicht gefunden');
+    if (typeof patch.text === 'string') { const t = patch.text.trim().slice(0, 6000); if (!t) throw new Error('Leerer Eintrag'); j.text = t; }
+    if (typeof patch.title === 'string') { if (patch.title.trim()) j.title = patch.title.trim().slice(0, 120); else delete j.title; }
+    j.editedAt = new Date().toISOString();
+    this.save('journal');
+    this.changed();
+    return j;
   }
 
   deleteJournal(id) { this.journal = this.journal.filter((j) => j.id !== id); this.save('journal'); this.changed(); }
@@ -1097,6 +1194,7 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
     if (q) this.quotes[sym] = { ...q, points: downsample(q.points, 120).map((p) => [p[0], p[1]]), fetched: Date.now() };
     this.watchlist.push(item);
     this.save('watchlist');
+    this.liveSync();
     this.ensureLogos().catch(() => {});
     this.scheduleEarnings(1000);
     this.changed();
@@ -1115,7 +1213,7 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
     this.changed();
   }
 
-  watchRemove(id) { this.watchlist = this.watchlist.filter((w) => w.id !== id); this.save('watchlist'); this.changed(); }
+  watchRemove(id) { this.watchlist = this.watchlist.filter((w) => w.id !== id); this.save('watchlist'); this.liveSync(); this.changed(); }
 
   // ------------------------------------------------------------------ settings
   setSettings(patch) {
@@ -1132,6 +1230,7 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
       this.refreshQuotes().catch(() => {});
     }
     if (before.benchmark?.symbol !== this.settings.benchmark?.symbol) { this._hist = null; this.chartCache.clear(); this.refreshQuotes().catch(() => {}); this.computeRisk({ force: true }).catch(() => {}); }
+    if (before.live?.enabled !== this.settings.live?.enabled || before.benchmark?.symbol !== this.settings.benchmark?.symbol || before.dataSources?.eodhd?.enabled !== this.settings.dataSources?.eodhd?.enabled) this.liveSync();
     this.emit('settings', this.settings, before);
     this.changed();
     return this.settings;
@@ -1158,7 +1257,7 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
       app: 'depotwatch', version: VERSION, exportedAt: new Date().toISOString(),
       transactions: this.txs, instruments, theses: this.theses, journal: this.journal,
       alerts: this.alerts, watchlist: this.watchlist, settings: this.settings,
-      plans: this.plans, earningsManual: this.earningsManual,
+      plans: this.plans, earningsManual: this.earningsManual, companyNotes: this.companyNotes(),
     }, null, 1);
   }
 
@@ -1177,6 +1276,7 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
     this.plans = Array.isArray(j.plans) ? j.plans : [];
     this.earningsManual = j.earningsManual && typeof j.earningsManual === 'object' ? j.earningsManual : {};
     if (j.settings) this.settings = mergeDeep(DEFAULT_SETTINGS, j.settings);
+    if (j.companyNotes && typeof j.companyNotes === 'object') { this.store.set('company-notes', j.companyNotes); this._cnotes = null; }
     for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'settings', 'plans', 'earnings-manual']) this.save(n);
     this._hist = null;
     this.recompute();
@@ -1185,7 +1285,7 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
   }
 
   resetAll() {
-    for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'cache-quotes', 'cache-daily', 'cache-radar', 'cache-calendar', 'memo', 'import-log', 'plans', 'cache-earnings', 'earnings-manual', 'cache-risk', 'cache-macro-history', 'cache-fundamentals']) this.store.remove(n);
+    for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'cache-quotes', 'cache-daily', 'cache-radar', 'cache-calendar', 'memo', 'import-log', 'plans', 'cache-earnings', 'earnings-manual', 'cache-risk', 'cache-macro-history', 'cache-fundamentals', 'cache-company', 'company-notes', 'cache-macro']) this.store.remove(n);
     this.macroHist = {};
     this._hist = null;
     this.load();
@@ -1214,6 +1314,11 @@ Object.assign(Engine.prototype,
   require('./features/logos'),
   require('./features/fundamentals'),
   require('./features/datasources'),
+  require('./features/live'),
+  require('./features/company'),
+  require('./features/analyst'),
+  require('./features/ideas'),
+  require('./features/macro'),
   require('./features/updates'));
 
 module.exports = { Engine, isIsin };

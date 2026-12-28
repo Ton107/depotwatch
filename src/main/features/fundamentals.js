@@ -8,6 +8,7 @@ const F = require('../../core/fundamentals');
 const { tradingViewCandidates } = require('../../core/symbols');
 const cal = require('../../core/calendar');
 const K = require('../../core/killcheck');
+const { toBase } = require('../../core/fx');
 const { extractJson } = require('../../core/radar');
 
 const FRESH = 12 * 3600e3;          // company figures
@@ -156,23 +157,23 @@ module.exports = {
       let touched = false;
       for (const [key, t] of Object.entries(this.theses)) {
         if (keys && !keys.includes(key)) continue;
-        const row = rows[key];
+        const row = rows[key] || this.watchedRow(key);
         const rules = (t.kill || []).map((c) => [c, K.parse(c)]).filter(([, r]) => r);
         if (!row || !rules.length) {
           if (t.autoKill && !rules.length) { delete t.autoKill; touched = true; }
           continue;
         }
-        const ins = this.instruments[key] || {};
+        const ins = this.instruments[key] || { symbol: row.symbol, assetClass: row.assetClass };
         const release = (ins.symbol && this.earningsOf(ins.symbol)?.last) || 0;
         const prev = t.autoKill || {};
         const sameRules = rules.every(([c]) => prev.results?.[c]) && Object.keys(prev.results || {}).length === rules.length;
         const maxAge = rules.some(([, r]) => r.figure === 'price') ? 20 * 3600e3 : 7 * 864e5;
         if (!force && sameRules && prev.at && Date.now() - prev.at < maxAge && (prev.release || 0) >= release) continue;
         const needFigures = rules.some(([, r]) => r.figure !== 'price') && (ins.assetClass || row.assetClass) === 'STOCK';
-        const f = needFigures ? await this.fundamentals(key).catch(() => null) : null;
+        const data = needFigures ? await this.killFigures(key) : null;
         const results = {};
         for (const [c, rule] of rules) {
-          const r = K.evaluate(rule, { data: f?.data, price: { base: row.price, local: row.priceLocal } });
+          const r = K.evaluate(rule, { data, price: { base: row.price, local: row.priceLocal } });
           results[c] = { status: r.status, text: r.text };
           const before = prev.results?.[c]?.status;
           if ((r.status === 'verletzt' || r.status === 'wackelt') && before !== r.status && before !== 'verletzt') news.push({ key, name: row.name, c, r });
@@ -184,11 +185,36 @@ module.exports = {
       if (news.length && this.settings.notifications.killCheck !== false) {
         const hit = news.find((x) => x.r.status === 'verletzt') || news[0];
         const title = news.some((x) => x.r.status === 'verletzt') ? 'Kill-Kriterium eingetreten' : 'Kill-Kriterium wackelt';
-        this.notify(title, news.map((x) => `${x.name}: ${x.r.text}`).join('\n').slice(0, 300), { view: 'position', key: hit.key });
+        this.notify(title, news.map((x) => `${x.name}: ${x.r.text}`).join('\n').slice(0, 300), { view: /^W:/.test(hit.key) ? 'company' : 'position', key: hit.key });
       }
       return news;
     })().finally(() => { this._killRun = null; });
     return this._killRun;
+  },
+
+  /** A watched stock with a thesis, in the shape of a position row. */
+  watchedRow(key) {
+    if (!/^W:/.test(key)) return null;
+    const w = this.watchlistRows().find((x) => `W:${x.symbol}` === key);
+    if (!w) return null;
+    const price = Number.isFinite(w.price) ? toBase(w.price, w.currency, this.base, (pair) => this.rateOf(pair)) : undefined;
+    return { key, name: w.name, symbol: w.symbol, assetClass: this.subject(key).assetClass, price, priceLocal: w.price };
+  },
+
+  /**
+   * Figures for the kill criteria: the accounts of the company page, and what only the quick
+   * sources know (KUV, debt to equity) from there.
+   */
+  async killFigures(key) {
+    const quick = this.instruments[key] ? (await this.fundamentals(key).catch(() => null))?.data : null;
+    const c = await this.insight(this.subject(key)).catch(() => null);
+    if (!c) return quick;
+    const f = c.figures, q = c.a.quarters || [];
+    const m = { ...(quick?.m || {}) };
+    for (const k of ['roic', 'leverage', 'interestCover', 'dilution', 'fcfYield', 'grossMargin', 'operatingMargin', 'fcfMargin', 'netMargin', 'roe', 'revenueGrowth', 'pe', 'dividendYield']) if (Number.isFinite(f[k])) m[k] = f[k];
+    if (Number.isFinite(f.peForward)) m.forwardPe = f.peForward;
+    const own = q.filter((r) => Number.isFinite(r.revenue)).slice(0, 8).map((r, i) => ({ label: r.label, grossMargin: r.grossMargin, operatingMargin: r.operatingMargin, netMargin: r.netMargin, revenueYoY: r.revenueYoY, epsYoY: Number.isFinite(q[i + c.d.perYear]?.eps) && q[i + c.d.perYear].eps > 0 && Number.isFinite(r.eps) ? (r.eps / q[i + c.d.perYear].eps - 1) * 100 : undefined }));
+    return { ...(quick || {}), m, years: (c.a.years || []).slice(0, 6), quarters: own.length >= 2 && own.some((r) => Number.isFinite(r.revenueYoY)) ? own : quick?.quarters || own };
   },
 
   /** Claude writes a short, sourced summary of the results; cached per release. */

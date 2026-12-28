@@ -55,7 +55,8 @@ module.exports = {
     const er = sym ? this.earningsOf(sym) : null;
     const earningsDays = er?.next ? daysUntil(er.next) : NaN;
     const rad = key ? this.radar.list?.[key] : null;
-    const th = key ? this.theses[key] : null;
+    const subId = key || (sym ? `W:${sym}` : '');
+    const th = subId ? this.theses[subId] : null;
     const thesis = { has: Boolean(th?.thesis?.trim() || w?.reason?.trim()), killCount: (th?.kill || []).length, conviction: th?.conviction };
     let cls;
     const assetClass = row?.assetClass || (key ? this.ledger.open.find((p) => p.key === key)?.assetClass : undefined)
@@ -71,6 +72,13 @@ module.exports = {
     const classValue = rows.filter((r) => this.classOf(r.key) === cls).reduce((a, r) => a + r.value, 0);
     const plan = this.plans.find((p) => p.active !== false && (key && p.key ? p.key === key : p.symbol === sym));
     const pv = plan ? this.planView(plan) : null;
+
+    // the accounts, if this is a stock and they are there within a few seconds
+    let fund = null;
+    if (side !== 'sell' && assetClass === 'STOCK' && subId) {
+      const c = await Promise.race([this.insight(this.subject(subId)).catch(() => null), new Promise((ok) => { setTimeout(() => ok(null), 12e3).unref?.(); })]);
+      if (c) fund = { good: c.check.good, total: c.check.total, warn: c.check.counts.warn, bad: c.check.counts.bad, weaknesses: c.check.weaknesses.map((w) => w.text), rank: c.figures.rank, valueText: c.sentences[0] || '', killed: Object.values(th?.autoKill?.results || {}).filter((x) => x.status === 'verletzt').map((x) => x.text).join(' ') };
+    }
 
     let checks, facts;
     if (side === 'sell') {
@@ -116,7 +124,7 @@ module.exports = {
         weightNow: row?.weight || 0, weightAfter: total + amt ? ((valueNow + amt) / (total + amt)) * 100 : 100,
         maxAmount: lim > 0 && lim < 100 ? Math.max(0, ((lim / 100) * total - valueNow) / (1 - lim / 100)) : Infinity,
         cls, className: R.CLASSES[cls].name, classTarget: targets[cls], classPctAfter: total + amt ? ((classValue + amt) / (total + amt)) * 100 : 100,
-        thesis, radar: rad?.status, radarTitle: rad?.title, earningsDays, changeN, fromHigh,
+        thesis, radar: rad?.status, radarTitle: rad?.title, earningsDays, changeN, fromHigh, assetClass, fund,
         fee: rules.fee ?? 1, cash: this.ledger.cash,
         plan: pv ? { complete: pv.complete, next: pv.next, status: pv.status } : null,
         macroSoon: soon,
@@ -133,13 +141,13 @@ module.exports = {
   },
 
   /** Stores a checked decision as a journal entry. */
-  saveDecision({ side, key, name, checks, note } = {}) {
+  saveDecision({ side, key, symbol, name, checks, note } = {}) {
     const list = (Array.isArray(checks) ? checks : []).slice(0, 20).map((c) => ({
       status: ['ok', 'info', 'warn', 'stop'].includes(c?.status) ? c.status : 'info',
       title: String(c?.title || '').slice(0, 200), detail: String(c?.detail || '').slice(0, 400),
     }));
     const text = C.summaryText(side === 'sell' ? 'sell' : 'buy', String(name || key || ''), list, note ? `Notiz: ${String(note).slice(0, 1500)}` : '');
-    return this.addJournal({ key: key || '', kind: 'decision', template: side === 'sell' ? 'check-sell' : 'check-buy', text });
+    return this.addJournal({ key: key || (symbol ? `W:${symbol}` : ''), kind: 'decision', template: side === 'sell' ? 'check-sell' : 'check-buy', text });
   },
 
   // ------------------------------------------------------------------ tranche plans

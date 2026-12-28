@@ -8,10 +8,12 @@
 const { PROVIDERS, ORDER, ProviderError, classify } = require('../../services/providers');
 const { request } = require('../../services/http');
 const F = require('../../core/fundamentals');
+const E = require('../../services/eodhd');
 
 const utcDay = (ms = Date.now()) => new Date(ms).toISOString().slice(0, 10);
 const nextUtcMidnight = (ms = Date.now()) => { const d = new Date(ms); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1); };
 const MISS_DAYS = 7;
+const OLD_ORDER = 'finnhub,fmp,eodhd,alphavantage'; // the default before version 1.8
 
 module.exports = {
   dsUsage() {
@@ -28,9 +30,10 @@ module.exports = {
   dsConfig(id) {
     const P = PROVIDERS[id];
     const c = this.settings.dataSources?.[id] || {};
+    const plan = this.dsUsage()[id]?.server?.limit; // what the provider itself says about the plan
     return {
       enabled: c.enabled !== false,
-      perDay: Number.isFinite(c.perDay) ? c.perDay : P.defaults.perDay,
+      perDay: Number.isFinite(c.perDay) ? c.perDay : plan > 0 ? plan : P.defaults.perDay,
       perMinute: Number.isFinite(c.perMinute) ? c.perMinute : P.defaults.perMinute,
       usOnly: c.usOnly ?? P.defaults.usOnly,
     };
@@ -58,11 +61,17 @@ module.exports = {
     return s;
   },
 
+  /** Calls used today: the own count or the provider's, whichever is higher (other programs can use the key too). */
+  dsUsed(id) {
+    const s = this.dsState(id);
+    return Math.max(s.used || 0, s.server && utcDay(s.server.at) === s.day ? s.server.used || 0 : 0);
+  },
+
   dsCanSpend(id, cost) {
     const cfg = this.dsConfig(id);
     const s = this.dsState(id);
     if (s.until && s.until > Date.now()) return false;
-    if (cfg.perDay > 0 && s.used + cost > cfg.perDay) return false;
+    if (cfg.perDay > 0 && this.dsUsed(id) + cost > cfg.perDay) return false;
     if (cfg.perMinute > 0 && s.minute.length + Math.min(cost, cfg.perMinute) > cfg.perMinute) return false;
     return true;
   },
@@ -70,6 +79,7 @@ module.exports = {
   dsSpend(id, cost) {
     const s = this.dsState(id);
     s.used += cost;
+    if (s.server && Number.isFinite(s.server.used)) s.server.used += cost;
     for (let i = 0; i < Math.min(cost, 120); i++) s.minute.push(Date.now());
     this.dsSave();
   },
@@ -84,7 +94,7 @@ module.exports = {
   },
 
   /** One request to a provider: adds the key, counts it, reads limit headers, turns errors into ProviderError. */
-  async providerCall(id, url, { cost = 1, keyParam, keyHeader } = {}) {
+  async providerCall(id, url, { cost = 1, keyParam, keyHeader, timeout = 20000 } = {}) {
     const key = this.secrets.getKey?.(id);
     if (!key) throw new ProviderError('Kein API-Key hinterlegt', 'auth');
     if (cost > 0 && !this.dsCanSpend(id, cost)) throw new ProviderError('Limit erreicht', 'limit');
@@ -96,7 +106,7 @@ module.exports = {
     const http = this.svc.providerHttp || request;
     let r;
     try {
-      r = await http(u.toString(), { headers, timeout: 20000, retries: 0 });
+      r = await http(u.toString(), { headers, timeout, retries: 0 });
     } catch (e) {
       // never put the address in a message: it can hold the key
       const err = e.status === 429 ? classify(id, 429, '') : new ProviderError(e.status ? `HTTP ${e.status}` : 'nicht erreichbar', 'other');
@@ -148,7 +158,7 @@ module.exports = {
       if (active.has(id) || !this.secrets.getKey?.(id) || !cfg.enabled || !P.symbol(symbol, cfg) || this.dsState(id).miss[symbol]) continue;
       // has a key and covers the value, but no calls are left right now
       const s = this.dsState(id);
-      const day = s.until > Date.now() ? s.until - Date.now() > 120e3 : cfg.perDay > 0 && s.used + P.perStock > cfg.perDay;
+      const day = s.until > Date.now() ? s.until - Date.now() > 120e3 : cfg.perDay > 0 && this.dsUsed(id) + P.perStock > cfg.perDay;
       skipped.push(`${P.name}: ${day ? 'Tageslimit erreicht' : 'Limit pro Minute erreicht'}`);
     }
     for (const { id, P, sym } of this.dsActive(symbol)) {
@@ -186,7 +196,7 @@ module.exports = {
         return {
           id, name: P.name, info: P.info, signup: P.signup, pricing: P.pricing, perStock: P.perStock,
           hasKey: Boolean(this.secrets.getKey?.(id)), ...cfg, usOnlyOption: P.defaults.usOnly !== undefined,
-          used: s.used || 0, minuteUsed: s.minute.length, until: s.until > now ? s.until : 0,
+          used: this.dsUsed(id), areas: s.areas || null, plan: s.server?.type || '', minuteUsed: s.minute.length, until: s.until > now ? s.until : 0,
           lastError: s.lastError || '', lastErrorAt: s.lastErrorAt || 0, lastOkAt: s.lastOkAt || 0,
           server: s.server || null, hdr: s.hdr && now - s.hdr.at < 120e3 ? s.hdr : null,
         };
@@ -198,7 +208,17 @@ module.exports = {
     if (!PROVIDERS[id]) throw new Error('Unbekannter Anbieter');
     const r = await this.secrets.setKey(id, key);
     const s = this.dsState(id);
-    Object.assign(s, { until: 0, lastError: '', miss: {} });
+    Object.assign(s, { until: 0, lastError: '', miss: {}, server: null, areas: null });
+    if (id === 'eodhd') {
+      this._planAsked = 0;
+      // the widest source comes first, unless the user has sorted the list
+      const order = this.settings.dataSources?.order || [];
+      if (!order.length || order.join() === OLD_ORDER) this.setSettings({ dataSources: { order: ['eodhd', ...ORDER.filter((x) => x !== 'eodhd')] } });
+      for (const c of Object.values(this.companyCache().extra)) for (const k of Object.keys(c)) if (c[k]?.error) delete c[k];
+      // a stream that waits after a refused key starts again right away
+      if (this.live) { this.live.stop(); this.live = null; }
+      this.providerUsage().catch(() => {}).then(() => this.liveSync());
+    }
     this.dsSave();
     // figures loaded without the provider are fetched again on the next look
     this.fundCache().bySymbol = {};
@@ -210,6 +230,7 @@ module.exports = {
   clearProviderKey(id) {
     if (!PROVIDERS[id]) throw new Error('Unbekannter Anbieter');
     this.secrets.clearKey?.(id);
+    if (id === 'eodhd') { Object.assign(this.dsState(id), { server: null, areas: null }); this.dsSave(); this.liveSync(); }
     this.changed();
     return true;
   },
@@ -248,11 +269,52 @@ module.exports = {
     return true;
   },
 
+  /**
+   * Asks every area of the EODHD plan once (about 60 of 100,000 calls) and remembers what is included.
+   * @returns {{ok:boolean, text:string, areas:{id,label,ok,msg}[]}}
+   */
+  async checkEodhd() {
+    const s = this.dsState('eodhd');
+    s.until = 0;
+    const call = this.eod();
+    let u;
+    try { u = await E.user(call); s.server = { ...u, at: Date.now() }; } catch (e) { if (e.kind === 'auth') throw new Error('EODHD hat den Key abgelehnt. Prüf ihn auf eodhd.com unter Settings.'); }
+    const day = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+    const n = (x, what) => { const k = Array.isArray(x) ? x.length : Object.keys(x || {}).length; if (!k) throw new Error('keine Daten'); return `${k} ${what}`; };
+    const tests = [
+      ['fundamentals', 'Geschäftszahlen', async () => { const r = await E.company('AAPL.US', call); if (!r?.part?.annual?.length) throw new Error('keine Daten'); return `Apple: ${r.part.annual.length} Jahre, ${r.part.quarterly.length} Quartale`; }],
+      ['prices', 'Tageskurse', async () => n(await E.daily('AAPL.US', day(30), call), 'Tage')],
+      ['intraday', 'Kurse im Minutentakt', async () => n(await E.intraday('AAPL.US', '5m', Date.now() - 6 * 864e5, Date.now(), call), 'Kerzen')],
+      ['news', 'Nachrichten mit Text', async () => n(await E.news('AAPL.US', { limit: 5 }, call), 'Artikel')],
+      ['sentiment', 'Nachrichtenstimmung', async () => n(await E.sentiment('AAPL.US', day(30), day(0), call), 'Tage')],
+      ['calendar', 'Termine und Dividenden', async () => n(await E.earnings(['AAPL.US'], call), 'Wert')],
+      ['filings', 'Pflichtmeldungen und Insider (USA)', async () => n(await E.insiders('AAPL.US', call), 'Insider-Geschäfte')],
+      ['congress', 'Geschäfte im US-Kongress', async () => n(await E.congress('AAPL', call), 'Geschäfte')],
+      ['screener', 'Aktiensuche', async () => n(await E.screener({ filters: [['exchange', '=', 'us'], ['market_capitalization', '>', 1e11]], limit: 5 }, call), 'Treffer')],
+      ['macro', 'Zinsen und Konjunktur', async () => n(await E.yields(new Date().getUTCFullYear(), false, call), 'Tage')],
+    ];
+    const areas = [];
+    for (const [id, label, fn] of tests) {
+      try { areas.push({ id, label, ok: true, msg: await fn() }); } catch (e) { areas.push({ id, label, ok: false, msg: String(e.message || e) }); if (e.kind === 'auth' || e.kind === 'limit') break; }
+    }
+    s.areas = areas;
+    s.lastOkAt = areas.some((a) => a.ok) ? Date.now() : s.lastOkAt;
+    this.dsSave();
+    this.liveSync();
+    this.changed();
+    const good = areas.filter((a) => a.ok).length;
+    return { ok: good > 0, areas, text: good === tests.length ? `Alles freigeschaltet: ${good} von ${tests.length} Bereichen antworten.` : `${good} von ${tests.length} Bereichen antworten.` };
+  },
+
   /** Checks the key with one real request for Apple and says what came back. */
   async testProvider(id) {
     const P = PROVIDERS[id];
     if (!P) throw new Error('Unbekannter Anbieter');
     if (!this.secrets.getKey?.(id)) throw new Error('Trag zuerst einen API-Key ein.');
+    if (id === 'eodhd') {
+      const u = await E.user(this.eod()).catch((e) => { if (e.kind === 'auth') throw new Error(`EODHD: ${e.message}.`); return null; });
+      if (!u || u.limit > 100) return this.checkEodhd();
+    }
     const s = this.dsState(id);
     if (s.until && s.lastError !== 'Tageslimit erreicht') s.until = 0;
     const call = (u, o) => this.providerCall(id, u, o);

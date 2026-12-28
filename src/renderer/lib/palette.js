@@ -4,6 +4,8 @@
 import { h, clear, icon } from './dom.js';
 import { attempt } from './ui.js';
 import { decisionModal, planModal } from '../views/position.js';
+import { openCompany } from '../views/company.js';
+import { openPart } from './company/view.js';
 
 let dlg = null;
 
@@ -18,17 +20,26 @@ function itemsFor(ctx, nav) {
     { kind: 'Aktion', label: 'Depot importieren', icon: 'data', run: () => ctx.go('data') },
     { kind: 'Aktion', label: 'Radar jetzt prüfen', icon: 'radar', run: () => { ctx.go('radar'); attempt(() => ctx.api.runRadar({})); } },
     { kind: 'Aktion', label: 'Kalender und Quartalszahlen aktualisieren', icon: 'calendar', run: () => { ctx.go('calendar'); attempt(() => ctx.api.runCalendar()); } },
+    { kind: 'Aktion', label: 'Alle Geschäftszahlen laden', icon: 'companies', run: () => { ctx.go('companies'); attempt(() => ctx.api.companyLoadAll({})); } },
+    { kind: 'Aktion', label: 'Aktien suchen nach Kriterien', icon: 'ideas', run: () => ctx.go('ideas') },
     { kind: 'Aktion', label: 'Sparrate verteilen', icon: 'allocation', run: () => ctx.go('allocation') },
     { kind: 'Aktion', label: 'Verbindungen testen (Diagnose)', icon: 'settings', run: () => ctx.go('settings') },
   );
+  const more = (x, id, key) => {
+    items.push({ kind: 'Zahlen', label: `Fundamental: ${x.name}`, icon: 'companies', hidden: true, run: () => { openPart(id, 'overview'); openCompany(ctx, { id, key }); } });
+    if (s.hasApiKey) items.push({ kind: 'Claude', label: `Analyse: ${x.name}`, icon: 'claude', hidden: true, run: () => { openPart(id, 'claude'); openCompany(ctx, { id, key }); } });
+    items.push({ kind: 'Journal', label: `Journal: ${x.name}`, icon: 'journal', hidden: true, run: () => openCompany(ctx, { id, key }, 'thesis') });
+  };
   for (const p of s.positions || []) {
     items.push({ kind: 'Position', label: p.name, sub: p.isin || p.symbol || '', logo: p, run: () => ctx.go('position', p.key) });
+    if (p.assetClass === 'STOCK' && p.symbol) more(p, p.key, p.key);
     items.push({ kind: 'Check', label: `Kauf prüfen: ${p.name}`, icon: 'check', hidden: true, run: () => decisionModal(ctx, { key: p.key, name: p.name, side: 'buy' }) });
     items.push({ kind: 'Check', label: `Verkauf prüfen: ${p.name}`, icon: 'check', hidden: true, run: () => decisionModal(ctx, { key: p.key, name: p.name, side: 'sell' }) });
     if (p.symbol) items.push({ kind: 'Plan', label: `Tranchenplan: ${p.name}`, icon: 'plan', hidden: true, run: () => { const pl = (s.plans || []).find((x) => x.key === p.key); planModal(ctx, { plan: pl, key: p.key, symbol: p.symbol, name: p.name, currency: p.quoteCurrency, price: p.priceLocal }); } });
   }
   for (const w of s.watchlist || []) {
-    items.push({ kind: 'Watchlist', label: w.name, sub: w.symbol, logo: w, run: () => ctx.go('watchlist') });
+    items.push({ kind: 'Watchlist', label: w.name, sub: w.symbol, logo: w, run: () => openCompany(ctx, { id: `W:${w.symbol}` }) });
+    if (!(s.positions || []).some((p) => p.symbol === w.symbol)) more(w, `W:${w.symbol}`, '');
     items.push({ kind: 'Check', label: `Kauf prüfen: ${w.name}`, icon: 'check', hidden: true, run: () => decisionModal(ctx, { symbol: w.symbol, watchId: w.id, name: w.name, side: 'buy' }) });
   }
   return items;
@@ -63,7 +74,7 @@ export function openPalette(ctx, nav) {
     else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); draw(); e.preventDefault(); }
     else if (e.key === 'Enter' && shown[sel]) { run(shown[sel]); e.preventDefault(); }
   });
-  clear(dlg).append(h('div', { class: 'pal' }, input, list, h('div', { class: 'pal-foot small mute' }, '↑↓ auswählen · ↵ öffnen · esc schließen · Tipp: „prüfen“ oder „plan“ eintippen')));
+  clear(dlg).append(h('div', { class: 'pal' }, input, list, h('div', { class: 'pal-foot small mute' }, '↑↓ auswählen · ↵ öffnen · esc schließen · Tipp: „fundamental“, „analyse“, „journal“ oder „prüfen“ dazuschreiben')));
   draw();
   dlg.showModal();
   input.focus();
