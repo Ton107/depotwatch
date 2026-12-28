@@ -223,7 +223,7 @@ test('nothing of the user is lost: fund data on a dropped line, a second thesis 
   let dead = false;
   const { engine } = await make({ services: { providerHttp: async (u, o) => { if (dead) throw new Error('weg'); return fake.providerHttp(u, o); } } });
   const ETF = 'IE00B4L5Y983'; const f = await engine.company(ETF); assert.ok(f.fund.holdings.length);
-  dead = true; const g = await engine.company(ETF, { force: true }); assert.ok(g.fund.holdings.length, 'older data stays'); assert.ok(g.fund.stale);
+  dead = true; const g = await engine.company(ETF, { force: true }); assert.ok(g.fund.holdings.length, 'older data stays'); assert.ok(g.fund.stale); assert.equal(g.fund.at, f.fund.at, 'with its own date');
   engine.theses[NVDA] = { thesis: 'neu', kill: [] }; engine.theses['W:NVDA'] = { thesis: 'alt', kill: ['ROIC unter 10 %'] };
   engine.adoptWatched(); assert.equal(engine.theses[NVDA].thesis, 'neu'); assert.ok(engine.journal.some((j) => j.key === NVDA && /alt[\s\S]*ROIC unter 10 %/.test(j.text)));
 });

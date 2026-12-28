@@ -13,7 +13,7 @@ const TABLE = [
   ['Cashflow', [['ocf', 'Operativer Cashflow', 'big'], ['capex', 'Investitionen', 'big'], ['fcf', 'Freier Cashflow', 'big'], ['fcfMargin', 'Cashflow-Marge', '%'], ['cashConversion', 'Cashflow zu Gewinn', '%'], ['dividends', 'Dividenden', 'big'], ['buyback', 'Aktienrückkäufe', 'big']]],
   ['Bilanz', [['cash', 'Kasse und Anlagen', 'big'], ['debt', 'Finanzschulden', 'big'], ['netDebt', 'Nettoschulden', 'big'], ['netDebtEbitda', 'Nettoschulden zu EBITDA', 'x'], ['equity', 'Eigenkapital', 'big'], ['equityRatio', 'Eigenkapitalquote', '%'], ['goodwill', 'Firmenwert', 'big'], ['inventory', 'Vorräte', 'big'], ['receivables', 'Forderungen', 'big'], ['currentRatio', 'Kurzfristige Deckung', 'x'], ['interestCover', 'Zinsdeckung', 'x']]],
   ['Rendite', [['roic', 'Kapitalrendite (ROIC)', '%'], ['roe', 'Eigenkapitalrendite', '%']]],
-  ['Je Aktie', [['eps', 'Gewinn, ausgewiesen', 'eps'], ['epsAdj', 'Gewinn, bereinigt', 'eps'], ['fcfPerShare', 'Freier Cashflow', 'eps'], ['bookPerShare', 'Buchwert', 'eps'], ['shares', 'Aktien (verwässert)', 'n']]],
+  ['Je Aktie', [['eps', 'Gewinn, ausgewiesen', 'eps'], ['epsAdj', 'Gewinn, bereinigt', 'eps'], ['fcfPerShare', 'Freier Cashflow', 'eps'], ['bookPerShare', 'Buchwert', 'eps'], ['shares', 'Aktien', 'n']]],
 ];
 const F = { big: (v) => amount(v), '%': (v) => percent(v), '±': (v) => percent(v, 1, true), x: (v) => plain(v, 1), eps: (v) => cash(v, '', 2), n: (v) => amount(v) };
 
@@ -31,6 +31,7 @@ function charts(v, rows) {
   const d = v.data, cur = d.currency, big = (x) => amount(x, cur), P = (x, whole) => percent(x, whole || Math.abs(x) >= 100 ? 0 : 1);
   const est = (key) => (v.period !== 'years' ? [] : (d.estimates || []).filter((e) => e.kind === 'y' && isNum(e[key]) && e.end > (rows[rows.length - 1]?.end || '')).map((e) => ({ label: e.end.slice(0, 4), v: e[key], est: true, tip: [{ label: 'Erwartet', value: key === 'eps' ? cash(e.eps, cur) : big(e[key]) }, isNum(e[key + 'Low']) ? { label: 'Spanne', value: `${key === 'eps' ? cash(e.epsLow, cur) : big(e[key + 'Low'])} bis ${key === 'eps' ? cash(e.epsHigh, cur) : big(e[key + 'High'])}` } : null] })));
   const labels = rows.map((r) => r.label);
+  const sharesHint = d.sources?.statements === 'SEC' ? 'verwässert, im Durchschnitt' : 'am Ende des Zeitraums'; // the SEC reports averages, the others the count on the day
   const last = (k) => { const r = [...rows].reverse().find((x) => isNum(x[k])); return r?.[k]; };
   const one = (title, sub, chart) => (chart.className === 'fv-empty' ? null : h('section', { class: 'card mini' }, h('header', null, h('h3', null, title), h('span', { class: 'mute small' }, sub || '')), chart));
   const tipOf = (r, k, extra = []) => [{ value: big(r[k]) }, ...extra];
@@ -42,7 +43,7 @@ function charts(v, rows) {
   const out = d.financial ? [
     one('Umsatz', yoy('revenueYoY'), bar('revenue')), one('Nettogewinn', yoy('netIncomeYoY'), bar('netIncome')),
     one('Gewinn je Aktie', epsKey === 'epsAdj' ? 'bereinigt' : 'ausgewiesen', bars({ items: epsItems, fmt: (x) => cash(x, cur), axis: (x) => plain(x, 1) })),
-    one('Eigenkapitalrendite', '', line([['roe', '', 'var(--s1)']])), one('Eigenkapital', '', bar('equity')), one('Dividenden', '', bar('dividends')), one('Zahl der Aktien', 'verwässert', line([['shares', '', 'var(--s1)']], (x) => amount(x))),
+    one('Eigenkapitalrendite', '', line([['roe', '', 'var(--s1)']])), one('Eigenkapital', '', bar('equity')), one('Dividenden', '', bar('dividends')), one('Zahl der Aktien', sharesHint, line([['shares', '', 'var(--s1)']], (x) => amount(x))),
   ] : [
     one('Umsatz', yoy('revenueYoY'), bar('revenue', (r) => [isNum(r.revenueYoY) ? { label: 'zum Vorjahr', value: percent(r.revenueYoY, 1, true) } : null])),
     one('Margen', 'Anteil am Umsatz', line([['grossMargin', 'Brutto', 'var(--s1)'], ['operatingMargin', 'Operativ', 'var(--s2)'], ['netMargin', 'Netto', 'var(--s3)']])),
@@ -50,7 +51,7 @@ function charts(v, rows) {
     one('Freier Cashflow', 'nach Investitionen', bar('fcf', (r) => [{ label: 'operativ', value: big(r.ocf) }, { label: 'Investitionen', value: big(r.capex) }])),
     one('Rendite auf das Kapital', '', line([['roic', 'ROIC', 'var(--s1)'], ['roe', 'EK-Rendite', 'var(--s2)']])),
     one('Nettoschulden', 'unter null: Nettokasse', bar('netDebt', (r) => [{ label: 'Schulden', value: big(r.debt) }, { label: 'Kasse', value: big(r.cash) }])),
-    one('Zahl der Aktien', 'verwässert', line([['shares', '', 'var(--s1)']], (x) => amount(x))),
+    one('Zahl der Aktien', sharesHint, line([['shares', '', 'var(--s1)']], (x) => amount(x))),
     !rows.some((r) => r.dividends > 0 || r.buyback > 0) ? null : one('An Aktionäre', 'Dividenden und Rückkäufe', bars({ items: rows.map((r) => ({ label: r.label, v: isNum(r.dividends) || isNum(r.buyback) ? (r.dividends || 0) + (r.buyback || 0) : undefined, keep: true, tip: [{ label: 'Dividenden', value: big(r.dividends) }, { label: 'Rückkäufe', value: big(r.buyback) }] })), fmt: big, axis: axisAmount })),
     one('Vorräte und Forderungen', 'Vergleich mit dem Umsatz', line([['invShare', 'Vorräte', 'var(--s1)'], ['recShare', 'Forderungen', 'var(--s2)']])),
   ];

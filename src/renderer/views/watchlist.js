@@ -1,4 +1,4 @@
-import { h, clear } from '../lib/dom.js';
+import { h } from '../lib/dom.js';
 import { pct, price, date, cls } from '../lib/format.js';
 import { attempt, logo, card, confirmBox, modal, seg } from '../lib/ui.js';
 import { WATCH_TEMPLATE } from '../lib/templates.js';

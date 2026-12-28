@@ -1,4 +1,5 @@
 import { h, fill, icon } from '../lib/dom.js';
+import { keysOf } from '../lib/api.js';
 import { pct, cls, isNum, date } from '../lib/format.js';
 import { card, logo, attempt, spinner, seg, modal, progress, toast } from '../lib/ui.js';
 import { show, figure, plain, percent, limit } from '../lib/figures.js';
@@ -19,7 +20,8 @@ const SET_NAMES = [['short', 'Überblick'], ['growth', 'Wachstum'], ['value', 'B
 const st = { data: null, at: 0, busy: false, error: '', sort: 'criteria', dir: -1, set: 'short', who: 'all', pick: new Set(), look: null, lookAt: 0, lookBusy: false, compare: null, tab: 'table' };
 const clean = (e) => String(e?.message || e).replace(/^Error invoking remote method 'api': (Error: )?/, '');
 
-function load(ctx, force = false) {
+function load(ctx, s, force = false) {
+  if (st.keys !== keysOf(s)) { st.keys = keysOf(s); st.at = 0; st.lookAt = 0; }
   if (st.busy || (!force && st.data && Date.now() - st.at < 60e3)) return;
   st.busy = true;
   ctx.api.companyTable().then((d) => { st.data = d; st.error = ''; }).catch((e) => { st.error = clean(e); }).finally(() => { st.busy = false; st.at = Date.now(); ctx.rerender(); });
@@ -30,7 +32,7 @@ export function resetTable() { st.at = 0; st.lookAt = 0; }
 export function render(root, s, ctx) {
   const job = s.status.company;
   if (job && !job.running && job.at > st.at) st.at = 0;
-  load(ctx);
+  load(ctx, s);
   const d = st.data;
   root.append(h('div', { class: 'page-head' }, h('h1', null, 'Fundamental'), h('div', { class: 'grow' }),
     h('div', { class: 'co-find' }, securityPicker({ ctx, placeholder: 'Beliebige Aktie nachschlagen', onPick: async (it) => { const id = await attempt(() => ctx.api.companyLook({ symbol: it.symbol, name: it.name, isin: it.isin, assetClass: it.assetClass, domain: it.domain })); if (id) openCompany(ctx, { id, key: /^W:/.test(id) ? '' : id }); } }))));
@@ -40,7 +42,7 @@ export function render(root, s, ctx) {
 
   root.append(h('div', { class: 'tabs', role: 'tablist' }, [['table', 'Aufstellung'], ['look', 'Durchblick'], ['depot', 'Depot-Prüfung']].map(([t, l]) => h('button', { type: 'button', role: 'tab', class: 'tab' + (st.tab === t ? ' on' : ''), 'aria-selected': String(st.tab === t), onclick: () => { st.tab = t; ctx.rerender(); } }, l))));
   if (st.tab === 'look') { lookPart(root, ctx); return; }
-  if (st.tab === 'depot') { depotPart(root, s, ctx, d); return; }
+  if (st.tab === 'depot') { depotPart(root, ctx, d); return; }
 
   loading(root, ctx, d, job, d.rows);
   const rows = d.rows.filter((r) => st.who === 'all' || (st.who === 'depot' ? r.held : !r.held));
@@ -57,7 +59,7 @@ export function render(root, s, ctx) {
 export function watchFigures(root, s, ctx) {
   const job = s.status.company;
   if (job && !job.running && job.at > st.at) st.at = 0;
-  load(ctx);
+  load(ctx, s);
   const d = st.data;
   if (!d) { root.append(st.error ? h('div', { class: 'notice bad' }, st.error) : h('div', { class: 'card co-wait' }, spinner(), h('span', null, 'Zahlen werden zusammengestellt …'))); return; }
   loading(root, ctx, d, job, d.rows.filter((r) => !r.held));
@@ -100,7 +102,7 @@ function comparePart(root, s, ctx, d) {
   const ids = [...st.pick].filter((i) => d.rows.some((r) => r.id === i && !r.missing));
   if (ids.length < 2) return;
   const rows = ids.map((i) => d.rows.find((r) => r.id === i)), keys = [...new Set([...SETS.short, ...SETS.growth, ...SETS.value, ...SETS.safety])].filter((k) => !['price', 'marketCap'].includes(k) && rows.some((r) => isNum(r.figures[k])));
-  const jid = `vergleich|${[...ids].sort().join('+')}`, res = st.compare?.key === [...ids].sort().join('+') ? st.compare : null;
+  const jid = `vergleich|${[...ids].sort().join('+')}`, key = [...ids].sort().join('+'), res = [st.compare, ...(d.compares || [])].find((c) => c?.key === key) || null;
   const best = (k) => { const f = figure(k), v = rows.map((r) => r.figures[k]).filter(isNum); return f.dir && v.length > 1 ? (f.dir > 0 ? Math.max(...v) : Math.min(...v)) : undefined; };
   root.append(card(`Vergleich: ${rows.map((r) => r.name).join(', ')}`, h('span', { class: 'actions' }, d.hasClaude ? depthPicker(() => ctx.rerender()) : null,
     d.hasClaude ? h('button', { class: 'btn small primary', type: 'button', disabled: running(jid), title: depthHint(), onclick: () => { start(jid, () => ctx.api.companyCompare(ids, { depth: currentDepth() }), (r) => { if (r) st.compare = r; ctx.rerender(); }); ctx.rerender(); } }, 'Claude vergleichen lassen') : null,
@@ -156,7 +158,7 @@ function lookPart(root, ctx) {
 }
 
 // ------------------------------------------------------------------ Claude checks the whole depot
-function depotPart(root, s, ctx, d) {
+function depotPart(root, ctx, d) {
   const r = st.depot || d.depot, jid = 'depot';
   root.append(card('Depot-Prüfung mit Claude', d.hasClaude ? depthPicker(() => ctx.rerender()) : null,
     h('p', { class: 'small' }, 'Claude bekommt alle Positionen mit Gewicht, Geschäftszahlen, deinen Thesen und Kill-Kriterien, den Inhalt deiner Fonds und die Lage bei Zinsen und Märkten. Es sucht Klumpen, Widersprüche und Lücken. Beträge und Stückzahlen bleiben auf deinem Mac.'),
@@ -175,5 +177,4 @@ function depotPart(root, s, ctx, d) {
     h('div', { class: 'an-two' }, block('Widersprüche', list('widersprueche', a.widersprueche)), block('Nächste Prüfschritte', a.naechste?.length ? h('ol', { class: 'an-list' }, a.naechste.map((x, i) => h('li', null, t(`naechste.${i}`, x)))) : null)),
     block('Was offen bleibt', list('luecken', a.luecken)),
     h('p', { class: 'mute small' }, 'Claude kann sich irren. Das ist keine Anlageberatung.')));
-  void s;
 }

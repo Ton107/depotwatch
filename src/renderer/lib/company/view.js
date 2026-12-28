@@ -20,7 +20,7 @@ const FRESH = 5 * 60e3;
 const clean = (e) => String(e?.message || e).replace(/^Error invoking remote method 'api': (Error: )?/, '');
 
 /** Forgets loaded companies, e.g. after a new key was entered. */
-export function resetCompanies() { for (const v of views.values()) v.at = 0; }
+export function resetCompanies() { for (const v of views.values()) { v.at = 0; v.extrasAt = 0; } }
 
 export const isPart = (x) => PARTS.some(([p]) => p === x);
 /** Opens a part of the company page the next time it is shown. */

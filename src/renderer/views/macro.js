@@ -1,4 +1,5 @@
 import { h, icon } from '../lib/dom.js';
+import { keysOf } from '../lib/api.js';
 import { isNum, date } from '../lib/format.js';
 import { card, spinner } from '../lib/ui.js';
 import { plain } from '../lib/figures.js';
@@ -14,6 +15,7 @@ const val = (t) => `${plain(t.now, t.dec)}${t.unit === '%' ? ' %' : t.unit === '
 const chg = (t, v) => (isNum(v) ? `${v > 0 ? '+' : ''}${plain(v, t.kind === '%' ? 1 : t.dec)}${t.kind === '%' ? ' %' : t.kind === 'pp' ? ' Pkt.' : ''}` : '–');
 
 export function render(root, s, ctx) {
+  if (st.keys !== keysOf(s)) { st.keys = keysOf(s); st.at = 0; }
   if (!st.busy && (!st.data || Date.now() - st.at > 10 * 60e3)) load(ctx, false);
   const d = st.data;
   root.append(h('div', { class: 'page-head' }, h('h1', null, 'Makro'), h('div', { class: 'grow' }), h('button', { class: 'btn small', type: 'button', disabled: st.busy, onclick: () => load(ctx, true) }, st.busy ? spinner() : icon('refresh'), 'Aktualisieren')));
@@ -29,19 +31,19 @@ export function render(root, s, ctx) {
   if (d.curve?.length) root.append(card('US-Zinskurve', null, curve({ rows: d.curve, height: 260, label: 'US-Zinskurve' }), h('p', { class: 'mute small' }, 'Rendite von US-Staatsanleihen nach Laufzeit. Steigt die Linie nach rechts, verlangen Anleger für lange Laufzeiten mehr: der Normalfall. Fällt sie, rechnet der Markt mit sinkenden Zinsen.')));
   if (d.bonds?.length) root.append(bondCard(d.bonds));
   if (d.problems?.length) root.append(h('p', { class: 'mute small' }, `Gerade nicht verfügbar: ${d.problems.map((p) => p.label).join(', ')}.`));
-  briefing(root, s, ctx, d);
+  briefing(root, ctx, d);
 }
 
 /** Yields of six countries side by side; the small line is the ten-year yield of the last three years. */
 function bondCard(rows) {
   const y = (x) => h('td', { class: 'num r' }, x ? `${plain(x.now, 2)} %` : '–'), c = (x) => h('td', { class: 'num r mute' }, x && isNum(x.quarter) ? `${x.quarter > 0 ? '+' : ''}${plain(x.quarter, 2)}` : '–');
   return card('Staatsanleihen weltweit', null, h('div', { class: 'tablewrap' }, h('table', { class: 'bonds' },
-    h('thead', null, h('tr', null, h('th', null, 'Land'), h('th', { class: 'r' }, '2 Jahre'), h('th', { class: 'r' }, '10 Jahre'), h('th', { class: 'r' }, '3 Monate'), h('th', { class: 'r' }, '30 Jahre'), h('th', { class: 'r' }, '3 Monate'), h('th', { class: 'r' }, 'gegen Bund'), h('th', null, '10 Jahre seit 2023'.replace('2023', String(new Date(rows[0].points[0]?.[0] || Date.now()).getFullYear()))))),
+    h('thead', null, h('tr', null, h('th', null, 'Land'), h('th', { class: 'r' }, '2 Jahre'), h('th', { class: 'r' }, '10 Jahre'), h('th', { class: 'r' }, '3 Monate'), h('th', { class: 'r' }, '30 Jahre'), h('th', { class: 'r' }, '3 Monate'), h('th', { class: 'r' }, 'gegen Bund'), h('th', null, `10 Jahre seit ${new Date(rows[0].points[0]?.[0] || Date.now()).getFullYear()}`))),
     h('tbody', null, rows.map((r) => h('tr', null, h('th', { scope: 'row' }, r.name), y(r.y2), y(r.y10), c(r.y10), y(r.y30), c(r.y30), h('td', { class: 'num r' }, isNum(r.spread) ? `${r.spread > 0 ? '+' : ''}${plain(r.spread, 2)}` : '–'), h('td', null, spark(r.points.filter((_, i, a) => i % Math.max(1, Math.floor(a.length / 70)) === 0 || i === a.length - 1).map((p) => p[1]), { width: 130, height: 28 }))))))),
     h('p', { class: 'mute small' }, 'Renditen im Jahr, Veränderungen und Abstände in Prozentpunkten. Steigen die Renditen in Japan oder Europa, kann Geld aus US-Anleihen abfließen. Ein wachsender Abstand Italiens zum Bund zeigt Stress im Euroraum.'));
 }
 
-function briefing(root, s, ctx, d) {
+function briefing(root, ctx, d) {
   const r = st.brief || d.briefing, jid = 'makro';
   root.append(card('Macro Briefing von Claude', d.hasClaude ? depthPicker(() => ctx.rerender()) : null,
     h('p', { class: 'small' }, 'Claude bekommt alle Werte dieser Seite, die letzten Konjunkturdaten mit ihrer Überraschung, die nächsten wichtigen Termine und dein Depot in Prozent.'),
@@ -57,5 +59,4 @@ function briefing(root, s, ctx, d) {
     a.depot ? block('Was das für dein Depot heißt', h('p', null, t('depot', a.depot))) : null,
     h('div', { class: 'an-two' }, a.beobachten?.length ? block('Worauf du achten solltest', h('ul', { class: 'an-list' }, a.beobachten.map((x) => h('li', null, x.was, x.wann ? h('span', { class: 'mute small' }, ` (${x.wann})`) : null)))) : null, a.luecken?.length ? block('Was offen bleibt', h('ul', { class: 'an-list' }, a.luecken.map((x) => h('li', null, x)))) : null),
     h('p', { class: 'mute small' }, 'Claude kann sich irren. Das ist keine Anlageberatung.')));
-  void s;
 }

@@ -3,6 +3,9 @@ import { pct } from '../lib/format.js';
 import { attempt, seg, riskBadge, RISK_NAMES, toast, logo, spinner } from '../lib/ui.js';
 import { importBox } from './data.js';
 import { CLAUDE_KEY_HINT } from './settings.js';
+import { resetCompanies } from '../lib/company/view.js';
+import { resetDepth } from '../lib/company/claude.js';
+import { resetTable } from './companies.js';
 
 const STEPS = ['Willkommen', 'Anlageprofil', 'Zielaufteilung', 'Regeln', 'Depot', 'Risikoklassen', 'Menüleiste', 'Deine Keys', 'Fertig'];
 const BENCHMARKS = [
@@ -219,6 +222,7 @@ function keys(el, s, ctx, nav) {
       if (!r) return;
       const mine = W;
       mine[id] = ''; mine.tests[id] = { busy: true };
+      resetCompanies(); resetTable(); resetDepth();
       toast(r.persisted ? 'Key sicher gespeichert' : 'Kein Schlüsselbund: Der Key gilt bis zum Beenden.');
       ctx.rerender();
       try { await test(); mine.tests[id] = { ok: true }; } catch (e) { mine.tests[id] = { ok: false, text: String(e.message || e).replace(/^Error invoking remote method 'api': (Error: )?/, '') }; }

@@ -274,7 +274,7 @@ module.exports = {
       if (!rec) return { ...base, missing: true };
       try { const c = await this.insight(s); return { ...base, at: c.at, quote: c.meta.quote, ...I.tableRow(c) }; } catch (e) { return { ...base, missing: true, error: String(e.message || e) }; }
     }), 4);
-    return { rows: out.filter(Boolean), criteria: this.criteriaInfo(), hasEodhd: this.hasEodhd(), hasClaude: Boolean(this.secrets.getApiKey()), status: this.status.company || null, depot: this.companyNotes().depot[0] || null };
+    return { rows: out.filter(Boolean), criteria: this.criteriaInfo(), hasEodhd: this.hasEodhd(), hasClaude: Boolean(this.secrets.getApiKey()), status: this.status.company || null, depot: this.companyNotes().depot[0] || null, compares: this.companyNotes().compare };
   },
 
   /** Loads what is missing or old for the depot and the watchlist, one after another with progress. */
@@ -347,7 +347,8 @@ module.exports = {
     if (!this.hasEodhd()) return { error: 'Was in einem Fonds steckt, zeigt Depotwatch mit einem EODHD-Key.' };
     const c = this.companyCache().extra;
     const store = (c[sub.symbol] ||= {});
-    if (!force && store.fund && Date.now() - store.fund.at < (store.fund.data ? 7 * DAY : errorTtl(store.fund))) return store.fund.data ? { ...store.fund.data, at: store.fund.at } : { error: store.fund.error };
+    const fresh = (x) => (x.next ? Date.now() < x.next : Date.now() - x.at < (x.data ? 7 * DAY : errorTtl(x)));
+    if (!force && store.fund && fresh(store.fund)) return store.fund.data ? { ...store.fund.data, at: store.fund.at } : { error: store.fund.error };
     try {
       const call = this.eod();
       let data = await E.etf(E.codeOf(sub.symbol), call).catch((e) => { if (e.kind === 'limit' || e.kind === 'auth') throw e; return null; });
@@ -367,7 +368,7 @@ module.exports = {
     } catch (e) {
       const error = String(e.message || e);
       // older data is better than none: keep it and ask again in ten minutes
-      if (store.fund?.data) { const at = store.fund.at; store.fund.at = Date.now() - 7 * DAY + 10 * 60e3; this.saveCompany(); return { ...store.fund.data, at, stale: error }; }
+      if (store.fund?.data) { store.fund.next = Date.now() + 10 * 60e3; this.saveCompany(); return { ...store.fund.data, at: store.fund.at, stale: error }; }
       store.fund = { at: Date.now(), error, passing: passing(e) };
       this.saveCompany();
       return { error };

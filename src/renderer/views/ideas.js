@@ -1,4 +1,5 @@
 import { h } from '../lib/dom.js';
+import { keysOf } from '../lib/api.js';
 import { pct, cls, isNum, ago } from '../lib/format.js';
 import { card, attempt, spinner, progress } from '../lib/ui.js';
 import { show, figure } from '../lib/figures.js';
@@ -10,6 +11,7 @@ const COLS = ['fromHigh', 'peForward', 'revenueGrowth', 'operatingMargin', 'roic
 
 export function render(root, s, ctx) {
   const job = s.status.ideas;
+  if (st.keys !== keysOf(s)) { st.keys = keysOf(s); st.at = 0; }
   if (!st.busy && (!st.info || (st.info.status?.running && !job?.running) || Date.now() - st.at > 10 * 60e3)) {
     st.busy = true;
     ctx.api.ideasInfo().then((i) => { const first = !st.info; st.info = i; if (first && i.last) Object.assign(st.q, { ...i.last.query, minCap: '' }); }).catch(() => {}).finally(() => { st.busy = false; st.at = Date.now(); ctx.rerender(); });

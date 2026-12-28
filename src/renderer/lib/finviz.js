@@ -307,7 +307,7 @@ export function parts({ rows, fmt, color = 'var(--s1)' }) {
 export function scatter({ points, xLabel, yLabel, xf, yf, onPick, height = 300, label = '' }) {
   const list = points.filter((p) => isNum(p.x) && isNum(p.y));
   if (list.length < 3) return h('div', { class: 'fv-empty' }, 'Dafür braucht es Zahlen von mindestens drei Aktien.');
-  return plot(({ svg, S, W, H }) => {
+  return plot(({ S, W, H }) => {
     const pad = (a, b, k) => { const d = (b - a) * k || 1; return [a - d, b + d]; };
     const [x0, x1] = pad(Math.min(...list.map((p) => p.x)), Math.max(...list.map((p) => p.x)), 0.12), [y0, y1] = pad(Math.min(...list.map((p) => p.y)), Math.max(...list.map((p) => p.y)), 0.14);
     const pL = 40, pB = 34, pT = 10, pR = 12, X = (v) => pL + ((v - x0) / (x1 - x0)) * (W - pL - pR), Y = (v) => pT + ((y1 - v) / (y1 - y0)) * (H - pT - pB);
@@ -329,7 +329,6 @@ export function scatter({ points, xLabel, yLabel, xf, yf, onPick, height = 300, 
       }
       return el;
     });
-    void svg;
     return {
       n: list.length, at: (x, y) => { let b = -1, best = 900; list.forEach((p, i) => { const d = (X(p.x) - x) ** 2 + (Y(p.y) - y) ** 2; if (d < best) { best = d; b = i; } }); return b; },
       show(i) { dots.forEach((d, k) => d.classList.toggle('dim', k !== i)); const p = list[i]; return { x: X(p.x), y: Y(p.y), title: p.name, lines: [{ label: xLabel, value: xf(p.x) }, { label: yLabel, value: yf(p.y) }, { value: p.held ? 'im Depot' : 'Watchlist' }] }; },

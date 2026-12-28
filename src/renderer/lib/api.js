@@ -27,3 +27,6 @@ function httpApi() {
 }
 
 export const api = window.api || httpApi();
+
+/** Which keys are in use, as text: pages that depend on them load again when it changes. */
+export const keysOf = (s) => `${Boolean(s.hasApiKey)}|${Boolean(s.dataSources?.providers.some((p) => p.id === 'eodhd' && p.hasKey && p.enabled))}`;

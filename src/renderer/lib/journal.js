@@ -1,7 +1,7 @@
 import { h, fill } from './dom.js';
 import { date, isNum } from './format.js';
 import { api } from './api.js';
-import { card, seg, attempt, confirmBox, spinner, logo, toast } from './ui.js';
+import { seg, attempt, confirmBox, spinner, toast } from './ui.js';
 import { show, figure } from './figures.js';
 import { start, running, jobLine } from './jobs.js';
 import { draft, drafts } from './drafts.js';
@@ -25,7 +25,7 @@ const NAMES = { ...Object.fromEntries(OCCASIONS.map((o) => [o.id, o.name])), rev
 const KIND = { note: 'Notiz', review: 'Überprüfung', decision: 'Entscheidung' };
 
 const facts = new Map();   // id -> { at, data }
-const blank = (key) => ({ key: key || '', occ: 'notiz', title: '', text: '', outcome: '', ask: '', unsure: [] });
+const blank = (key) => ({ key: key || '', occ: 'notiz', title: '', text: '', outcome: '', ask: '', unsure: [], notes: '' });
 const slot = (fixed) => `journal:${fixed || 'page'}`;
 
 /** Puts text into the form of a stock (used by the review after quarterly results and by Claude's analysis). */
@@ -56,10 +56,10 @@ export function journalForm(s, ctx, { fixed = '', options = [] } = {}) {
 }
 
 function paint(f, fixed) {
-  const { s, ctx, options } = f;
+  const { s, options } = f;
   const d = draft(slot(fixed), () => blank(fixed)), occ = occasion(d.occ), redraw = () => paint(f, fixed);
   const key = fixed || d.key, p = s.positions.find((x) => x.key === key), stock = key && (options.find((o) => o.id === key)?.stock ?? (p ? p.assetClass === 'STOCK' : /^W:/.test(key)));
-  const got = key ? loadFacts(key, () => { if (!f.el.contains(document.activeElement) || document.activeElement.tagName === 'BUTTON') redraw(); else fillFacts(); }) : null;
+  if (key) loadFacts(key, () => { if (!f.el.contains(document.activeElement) || document.activeElement.tagName === 'BUTTON') redraw(); else fillFacts(); });
   const jid = `journal|${key}`, busy = running(jid), hasKey = s.hasApiKey;
 
   const factsBox = h('div', { class: 'jf-facts' });
@@ -82,7 +82,7 @@ function paint(f, fixed) {
   const write = () => {
     start(jid, () => api.journalWrite(key, { occasion: occ.name, note: d.text }), (r) => {
       if (!r) { redraw(); return; }
-      Object.assign(d, { title: r.titel || d.title, text: r.text || d.text, ask: r.frage || '', unsure: (r.marks || []).map(([a, b]) => r.text.slice(a, b)) });
+      Object.assign(d, { notes: d.notes || d.text, title: r.titel || d.title, text: r.text || d.text, ask: r.frage || '', unsure: (r.marks || []).map(([a, b]) => r.text.slice(a, b)) });
       redraw();
       toast('Entwurf ist da. Lies ihn durch, bevor du ihn einträgst.');
     });
@@ -111,12 +111,12 @@ function paint(f, fixed) {
     h('label', { class: 'field' }, h('span', { class: 'split' }, h('b', { class: 'jf-ask' }, occ.ask), h('button', { class: 'link small', type: 'button', onclick: guide }, 'Leitfragen')), title, text),
     d.unsure.length ? h('p', { class: 'small warn-t' }, `Diese Zahlen von Claude stehen so nicht in den Daten: ${d.unsure.join(', ')}. Prüf sie.`) : null,
     d.ask ? h('p', { class: 'jf-q small' }, h('b', null, 'Claude fragt: '), d.ask) : null,
+    d.notes.trim() ? h('button', { class: 'link small', type: 'button', onclick: () => { Object.assign(d, { text: d.notes, notes: '', ask: '', unsure: [] }); redraw(); } }, 'Meine Stichworte zurückholen') : null,
     occ.kind === 'review' ? h('div', { class: 'field' }, h('span', { class: 'small' }, 'Deine These'), seg([['', 'offen'], ...REVIEW_OUTCOMES.map(([v, l]) => [v, l.replace('These ', '')])], d.outcome, (v) => { d.outcome = v; redraw(); }, 'Fazit')) : null,
     h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Eintragen'),
       hasKey && key && stock ? h('button', { class: 'btn', type: 'button', disabled: busy, title: 'Claude schreibt aus den Zahlen und deinen Stichworten einen Entwurf', onclick: write }, 'Mit Claude formulieren') : null,
       !hasKey && key && stock ? h('span', { class: 'mute small' }, 'Mit einem Claude-Key schreibt Claude dir aus Stichworten einen Entwurf.') : null),
     key ? jobLine(jid) : null);
-  void got; void ctx;
 }
 
 // ------------------------------------------------------------------ entries
@@ -151,4 +151,3 @@ function entry(j, ctx, names) {
     st?.rows ? h('div', { class: 'tablewrap' }, h('table', { class: 'je-c' }, h('thead', null, h('tr', null, h('th', null, ''), h('th', { class: 'r' }, date(j.date)), h('th', { class: 'r' }, 'heute'), h('th', null, ''))),
       h('tbody', null, st.rows.map((r) => h('tr', null, h('td', null, r.label), h('td', { class: 'r' }, r.thenText), h('td', { class: 'r strong' }, r.nowText), h('td', { class: 'small ' + (r.better === true ? 'up' : r.better === false ? 'down' : 'mute') }, r.better === true ? '✓ besser' : r.better === false ? '✕ schlechter' : '–')))))) : null);
 }
-void card; void logo;
