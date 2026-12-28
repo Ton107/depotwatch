@@ -1,6 +1,7 @@
 import { h, clear } from '../lib/dom.js';
 import { money, pct, cls, date, dayName, relDay } from '../lib/format.js';
 import { card, kpi, logo, riskBadge, spinner, attempt } from '../lib/ui.js';
+import { tradeNote, openTrade, rText, rCls } from '../lib/trade.js';
 
 let cache = null; // { at, data }
 
@@ -37,10 +38,13 @@ function draw(box, d, s, ctx) {
     h('section', { class: 'card flush' }, h('header', null, h('h2', null, 'Verlierer der Woche')), d.flop.length ? moveList(d.flop) : h('p', { class: 'mute', style: { padding: '0 18px 18px' } }, '–'))));
 
   const todo = [];
+  for (const t of s.trades.list) { const n = tradeNote(t); if (n) todo.push(h('div', { class: 'todo' }, h('span', { class: 'tag ' + ({ down: 'bad', up: 'good' }[n[0]] || 'warn') }, n[1]), h('button', { class: 'link', type: 'button', onclick: () => openTrade(ctx, t) }, `Swing-Trade ${t.name}`))); }
+  const ended = s.trades.list.filter((t) => t.status === 'closed' && t.out.end > d.from);
   for (const r of d.reviews) todo.push(h('div', { class: 'todo' }, h('span', { class: 'tag warn' }, r.kind === 'earnings' ? 'Review nach Zahlen' : 'These prüfen'), h('button', { class: 'link', type: 'button', onclick: () => ctx.go('position', r.key) }, r.name)));
   for (const x of d.radar) todo.push(h('div', { class: 'todo' }, h('i', { class: 'dot ' + x.status }), h('button', { class: 'link', type: 'button', onclick: () => ctx.go('position', x.key) }, x.name), h('span', { class: 'small mute' }, x.title || '')));
   for (const p of d.plans) todo.push(h('div', { class: 'todo' }, h('span', { class: 'tag good' }, p.status.reached ? 'Tranche erreicht' : 'Tranche nah'), h('span', null, `${p.name}: Tranche ${p.next?.n}${Number.isFinite(p.status.distancePct) && !p.status.reached ? `, noch ${pct(-p.status.distancePct, { decimals: 1 })}` : ''}`)));
   for (const c of d.alloc) todo.push(h('div', { class: 'todo' }, riskBadge(c.cls), h('span', null, `${pct(c.pct, { sign: false, decimals: 1 })} statt Ziel ${pct(c.target, { sign: false, decimals: 0 })}`), h('button', { class: 'link small', type: 'button', onclick: () => ctx.go('allocation') }, 'Sparrate verteilen')));
+  if (ended.length) box.append(card('Beendete Swing-Trades', null, h('div', { class: 'todos' }, ended.map((t) => h('div', { class: 'todo' }, h('b', { class: 'num ' + rCls(t.out.r) }, rText(t.out.r)), h('button', { class: 'link', type: 'button', onclick: () => ctx.go('journal') }, t.name), h('span', { class: 'small mute' }, t.out.text))))));
   box.append(h('div', { class: 'grid2' },
     card('Was ansteht', null, todo.length ? h('div', { class: 'todos' }, todo) : h('p', { class: 'mute' }, 'Nichts zu tun. Genau so soll eine gute Woche aussehen.')),
     card('Nächste 7 Tage', h('button', { class: 'link', type: 'button', onclick: () => ctx.go('calendar') }, 'Kalender'),

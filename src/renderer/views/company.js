@@ -3,7 +3,8 @@ import { price, pct, cls, date } from '../lib/format.js';
 import { card, logo, attempt } from '../lib/ui.js';
 import { companyView, dataOf, openPart, isPart } from '../lib/company/view.js';
 import { priceChart } from '../lib/pricechart.js';
-import { thesisCard, journalCard, companyOpts, decisionModal, planModal, planCard, openPositionTab } from './position.js';
+import { thesisCard, journalCard, companyOpts, decisionModal, planModal, planCard, openPositionTab, tradeMarks } from './position.js';
+import { tradeCard } from '../lib/trade.js';
 
 const tabs = new Map();
 let seen = ''; // tab in the address that has been applied; clicks count from then on
@@ -41,7 +42,11 @@ export function render(root, s, ctx) {
       h('button', { class: 'btn', type: 'button', onclick: () => planModal(ctx, { plan, symbol: sym, name: item.name, currency: cur, price: p }) }, plan ? 'Plan ändern' : 'Tranchenplan'))));
   const killHit = Object.values(s.theses[id]?.autoKill?.results || {}).some((r) => r.status === 'verletzt');
   root.append(h('div', { class: 'tabs', role: 'tablist' }, [['fundamental', 'Fundamental'], ['chart', 'Kurs'], ['thesis', 'These & Journal']].map(([t, l]) => h('button', { type: 'button', role: 'tab', class: 'tab' + (tab === t ? ' on' : ''), 'aria-selected': String(tab === t), onclick: () => { tabs.set(id, t); ctx.rerender(); } }, l, t === 'thesis' && killHit ? h('span', { class: 'tab-dot', title: 'Ein Kill-Kriterium ist eingetreten' }) : null))));
-  if (tab === 'chart') { root.append(card('Kurs', null, priceChart({ symbol: sym, name: item.name })), plan ? planCard(s, ctx, plan) : ''); return; }
+  if (tab === 'chart') {
+    const trades = s.trades.list.filter((t) => t.status !== 'closed' && t.symbol === sym);
+    root.append(...trades.map((t) => tradeCard(s, t)), card('Kurs', null, priceChart({ symbol: sym, name: item.name, lines: tradeMarks(trades) })), plan ? planCard(s, ctx, plan) : '');
+    return;
+  }
   if (tab === 'thesis') {
     root.append(h('div', { class: 'grid2' }, thesisCard(s, ctx, id, item), h('div', { class: 'stack' }, w?.reason ? card('Deine Begründung auf der Watchlist', h('span', { class: 'mute small' }, `seit ${date(w.addedAt)}`), h('p', { style: { whiteSpace: 'pre-wrap' } }, w.reason)) : null, journalCard(s, ctx, id))));
     return;

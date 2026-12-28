@@ -67,7 +67,7 @@ const DEFAULT_SETTINGS = {
   setupDone: false,
   profile: { answers: {}, id: '', name: '', score: null },
   targets: { byClass: { 1: 40, 2: 25, 3: 20, 4: 10, 5: 5 }, byPosition: {}, tolerance: 5, savingsRate: 0 },
-  rules: { knifeDays: 5, knifeDropPct: 10, momentumPct: 15, earningsBlackoutDays: 5, minOrder: 100, fee: 1 },
+  rules: { knifeDays: 5, knifeDropPct: 10, momentumPct: 15, earningsBlackoutDays: 5, minOrder: 100, fee: 1, minCrv: 2, tradeRiskPct: 1 },
   autoImport: { downloads: false },
   tray: { mode: 'both', hideDock: false, period: 'day' },
   openAtLogin: false,
@@ -83,12 +83,13 @@ const DEFAULT_SETTINGS = {
     useClaude: true,
     focus: 'Zinsen und Renditen langer Staatsanleihen, Inflation, Dollar und Yen, Ölpreis, Bewertung von Wachstumswerten',
   },
-  notifications: { alerts: true, radar: true, calendarDay: true, dayMovePct: 0, weekly: true, earningsReview: true, plans: true, killCheck: true },
+  notifications: { alerts: true, radar: true, calendarDay: true, dayMovePct: 0, weekly: true, earningsReview: true, plans: true, trades: true, killCheck: true },
   tax: { allowance: 1000, churchRate: 0, equityFundExemption: 0.3 },
   claude: { model: 'claude-haiku-5-5', deepModel: 'claude-opus-5-6', depth: 'gruendlich', workspace: '' },
   dataSources: { order: [] },
   live: { enabled: true },
   updates: { check: true, skipped: '' },
+  backup: { auto: false, folder: '', keep: 12 },
 };
 
 function mergeDeep(base, patch) {

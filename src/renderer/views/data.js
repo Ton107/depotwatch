@@ -1,6 +1,6 @@
 import { h, clear } from '../lib/dom.js';
 import { date, TYPE_NAMES, CLASS_NAMES, num, price, money } from '../lib/format.js';
-import { card, attempt, readFile, logo, confirmBox, toast } from '../lib/ui.js';
+import { card, attempt, readFile, logo, confirmBox, toast, spinner } from '../lib/ui.js';
 import { symbolDialog, domainDialog } from './position.js';
 import { securityPicker } from '../lib/picker.js';
 
@@ -49,12 +49,22 @@ export function render(root, s, ctx) {
       l.warnings?.length ? h('ul', { class: 'small mute' }, l.warnings.map((w) => h('li', null, w))) : null));
   }
 
+  // the copies come before the long tables: they are what people look for here
+  root.append(h('div', { class: 'grid2' },
+    backupCard(s, ctx),
+    card('Export und Speicherort', null,
+      h('p', { class: 'small' }, 'Depotwatch speichert alles auf diesem Computer in seinem Benutzerordner.'),
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn', type: 'button', onclick: () => attempt(() => ctx.api.exportPositions(), 'Gespeichert') }, 'Positionen als CSV'),
+        h('button', { class: 'btn', type: 'button', onclick: () => ctx.api.showDataFolder() }, 'Ordner öffnen'),
+        h('button', { class: 'btn danger', type: 'button', onclick: () => attempt(() => ctx.api.resetAll()) }, 'Alle Daten löschen …')))));
+
   // instruments
   if (s.instruments.length) {
     root.append(h('section', { class: 'card flush' },
       h('header', null, h('h2', null, 'Wertpapiere und Kurssymbole'), h('div', { class: 'grow' }),
         h('button', { class: 'btn small', type: 'button', onclick: () => attempt(() => ctx.api.resolveSymbols(), 'Symbole werden neu gesucht') }, 'Automatisch neu zuordnen')),
-      h('p', { class: 'mute small', style: { padding: '0 18px' } }, 'Kurse kommen von Yahoo Finance. Stimmt ein Kurs nicht, wähle hier die passende Börse. Manuelle Zuordnungen bleiben erhalten.'),
+      h('p', { class: 'mute small', style: { padding: '0 18px' } }, 'Kurse kommen von Yahoo Finance, mit eigenem Key auch von EODHD. Stimmt ein Kurs nicht, wähle hier die passende Börse. Manuelle Zuordnungen bleiben erhalten.'),
       h('div', { class: 'tablewrap' }, h('table', null,
         h('thead', null, h('tr', null, h('th', null, 'Wertpapier'), h('th', null, 'ISIN'), h('th', null, 'Art'), h('th', null, 'Kurssymbol'), h('th', null, 'Logo'), h('th', null, ''))),
         h('tbody', null, s.instruments.slice().sort((a, b) => Number(b.open) - Number(a.open) || a.name.localeCompare(b.name)).map((i) => h('tr', null,
@@ -138,16 +148,44 @@ export function render(root, s, ctx) {
           if (await confirmBox('Buchung löschen?', `${TYPE_NAMES[t.type]} vom ${date(t.date)} wird gelöscht. Bei einem erneuten Import der Datei käme sie wieder.`, 'Löschen', true)) attempt(() => ctx.api.deleteTransaction(t.id), 'Gelöscht');
         } }, 'Löschen'))))))) : h('p', { class: 'mute', style: { padding: '0 18px 18px' } }, 'Keine Buchungen.'));
   }).catch(() => clear(box).append(h('p', { class: 'mute' }, 'Konnten nicht geladen werden.')));
+}
 
-  root.append(h('div', { class: 'grid2' },
-    card('Export & Sicherung', null, h('div', { class: 'actions' },
-      h('button', { class: 'btn', type: 'button', onclick: () => attempt(() => ctx.api.exportPositions(), 'Gespeichert') }, 'Positionen als CSV'),
-      h('button', { class: 'btn', type: 'button', onclick: () => attempt(() => ctx.api.backup(), 'Sicherung gespeichert') }, 'Sicherung speichern'),
-      h('button', { class: 'btn', type: 'button', onclick: async () => { const r = await attempt(() => ctx.api.restore()); if (r) toast(`Wiederhergestellt: ${r.transactions} Buchungen`); } }, 'Sicherung laden')),
-      h('p', { class: 'mute small', style: { marginTop: '10px' } }, 'Die Sicherung enthält Buchungen, Thesen, Journal, Alarme, Watchlist und Einstellungen, aber keinen API-Key.')),
-    card('Speicherort', null,
-      h('p', { class: 'small' }, 'Alle Daten liegen nur auf diesem Computer im Benutzerordner von Depotwatch.'),
-      h('div', { class: 'actions' },
-        h('button', { class: 'btn', type: 'button', onclick: () => ctx.api.showDataFolder() }, 'Ordner öffnen'),
-        h('button', { class: 'btn danger', type: 'button', onclick: () => attempt(() => ctx.api.resetAll()) }, 'Alle Daten löschen …')))));
+// ------------------------------------------------------------------ copies of the user's data
+const bk = { info: null, seen: '', busy: false, error: '' };
+const when = (ms) => new Date(ms).toLocaleString('de-DE', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+/** Weekly copy into iCloud Drive or another folder, and the copy by hand. */
+function backupCard(s, ctx) {
+  const mark = JSON.stringify(s.backup);
+  if (bk.seen !== mark && !bk.busy) { bk.seen = mark; ctx.api.backupInfo().then((i) => { bk.info = i; ctx.rerender(); }).catch(() => {}); }
+  const i = bk.info, run = async (fn, done) => {
+    bk.busy = true; bk.error = ''; ctx.rerender();
+    try { const r = await fn(); if (r) { bk.info = r; toast(done); } } catch (e) { bk.error = String(e.message || e).replace(/^Error invoking remote method 'api': (Error: )?/, ''); }
+    bk.busy = false; ctx.rerender();
+  };
+  const other = (label) => h('button', { class: 'link small', type: 'button', disabled: bk.busy, onclick: () => run(() => ctx.api.chooseBackupFolder(), 'Sicherung gespeichert und geprüft') }, label);
+  const problem = bk.error || i?.error;
+  return card('Sicherung', i ? h('span', { class: 'tag ' + (problem ? 'bad' : i.auto ? 'good' : 'warn') }, problem ? 'Problem' : i.auto ? 'jede Woche' : 'aus') : null,
+    problem ? h('div', { class: 'notice bad small' }, problem) : null,
+    !i ? null : i.auto
+      ? [h('p', { class: 'small' }, 'Jede Woche eine Kopie nach ', h('b', null, i.shown), i.at ? `, zuletzt am ${when(i.at)} Uhr, gelesen und geprüft.` : '.', i.count > 1 ? ` Dort liegen ${i.count} Kopien, die älteste vom ${date(i.oldest)}.` : '', ` Die letzten ${i.keep} bleiben liegen.${/^iCloud/.test(i.shown) ? ' Ob sie in der Cloud ankommen, siehst du in der Dateien-App auf dem iPhone.' : ''}`),
+        h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', disabled: bk.busy, onclick: () => run(() => ctx.api.backupNow(), 'Sicherung gespeichert und geprüft') }, bk.busy ? spinner() : 'Jetzt sichern'),
+          h('button', { class: 'btn', type: 'button', onclick: () => ctx.api.showBackupFolder() }, 'Ordner öffnen'), other('Ordner ändern …'),
+          h('button', { class: 'link small', type: 'button', onclick: async () => { if (await confirmBox('Sicherung ausschalten?', 'Depotwatch legt dann keine neuen Kopien mehr an. Die vorhandenen bleiben liegen.', 'Ausschalten')) attempt(() => ctx.api.setSettings({ backup: { auto: false } })); } }, 'Ausschalten'))]
+      : [h('p', { class: 'small' }, 'Buchungen, Thesen und Journal liegen nur auf diesem Computer. Geht er kaputt, sind sie weg. Depotwatch kann jede Woche von selbst eine Kopie ablegen.'),
+        h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', disabled: bk.busy, onclick: () => run(() => ctx.api.enableBackup(), 'Eingeschaltet, die erste Kopie liegt schon da') }, bk.busy ? spinner() : `Jede Woche nach ${i.suggestion.cloud || 'Dokumente'} sichern`), other('Anderer Ordner …'),
+          s.settings.backup?.hint !== false ? h('button', { class: 'link small', type: 'button', onclick: () => attempt(() => ctx.api.setSettings({ backup: { hint: false } }), 'Der Hinweis auf der Übersicht ist weg') }, 'Nicht mehr erinnern') : null)],
+    h('p', { class: 'mute small', style: { marginTop: '10px' } }, 'Eine Kopie enthält Buchungen, Thesen, Journal, Trades, Alarme, Watchlist und Einstellungen, aber keinen API-Key. Sie ist nicht verschlüsselt.'),
+    h('div', { class: 'actions' },
+      h('button', { class: 'link small', type: 'button', onclick: () => attempt(() => ctx.api.backup(), 'Sicherung gespeichert') }, 'Kopie an einem anderen Ort speichern …'),
+      restoreLink(ctx, { label: 'Sicherung laden …', ask: !s.empty })));
+}
+
+/** Loads a copy. On a new computer this is the first thing to do, so the welcome pages offer it too. */
+export function restoreLink(ctx, { label, ask = false, after } = {}) {
+  return h('button', { class: 'link small', type: 'button', onclick: async () => {
+    if (ask && !await confirmBox('Sicherung laden?', 'Die Kopie ersetzt alles, was jetzt in Depotwatch steht: Buchungen, Thesen, Journal, Watchlist und Einstellungen. Deine API-Keys bleiben.', 'Datei auswählen …')) return;
+    const r = await attempt(() => ctx.api.restore());
+    if (r) { toast(`Wiederhergestellt: ${r.transactions} Buchungen`); after?.(); }
+  } }, label);
 }

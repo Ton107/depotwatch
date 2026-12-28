@@ -221,6 +221,8 @@ async function dailyJobs() {
   const today = new Date();
   const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
   engine.checkUpdate().catch(() => {}); // at most every six hours
+  engine.autoBackup(); // once a week, if it is switched on
+  engine.reviewTrades().catch(() => {}); // levels that were touched while the app was not running
   try {
     if (!engine.ledger.open.length) return;
     if (engine.calendar.fetched !== day) await engine.runCalendar();
@@ -246,8 +248,8 @@ async function startup() {
 }
 
 // ------------------------------------------------------------------ API
-async function readFileDialog(filters) {
-  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters });
+async function readFileDialog(filters, folder) {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters, ...(folder ? { defaultPath: folder } : {}) });
   if (r.canceled || !r.filePaths[0]) return null;
   const file = r.filePaths[0];
   const stat = fs.statSync(file);
@@ -322,9 +324,18 @@ const API = {
   exportTransactions: () => saveDialog(`depotwatch-buchungen-${stamp()}.csv`, [{ name: 'CSV', extensions: ['csv'] }], '\ufeff' + engine.transactionsCsv()),
   backup: () => saveDialog(`depotwatch-sicherung-${stamp()}.json`, [{ name: 'Depotwatch-Sicherung', extensions: ['json'] }], engine.backup()),
   restore: async () => {
-    const f = await readFileDialog([{ name: 'Depotwatch-Sicherung', extensions: ['json'] }]);
+    const f = await readFileDialog([{ name: 'Depotwatch-Sicherung', extensions: ['json'] }], engine.settings.backup?.folder);
     return f ? engine.restore(f.text) : null;
   },
+  backupInfo: () => engine.backupInfo(),
+  enableBackup: () => engine.enableBackup(),
+  backupNow: () => engine.backupNow(),
+  chooseBackupFolder: async () => {
+    const now = await engine.backupInfo(), at = now.folder || path.dirname(now.suggestion.folder);
+    const r = await dialog.showOpenDialog(win, { title: 'Ordner für die Sicherungen', buttonLabel: 'Hier sichern', defaultPath: at, properties: ['openDirectory', 'createDirectory'] });
+    return r.canceled || !r.filePaths[0] ? null : engine.enableBackup({ folder: r.filePaths[0] });
+  },
+  showBackupFolder: () => { const { folder } = engine.settings.backup || {}; if (folder) shell.openPath(folder); return true; },
   resetAll: async () => {
     const r = await dialog.showMessageBox(win, {
       type: 'warning', buttons: ['Abbrechen', 'Alles löschen'], defaultId: 0, cancelId: 0,
@@ -361,6 +372,14 @@ const API = {
   previewTranches: (p) => makeTranches(p || {}),
   savePlan: (p) => engine.savePlan(p || {}),
   deletePlan: (id) => engine.deletePlan(id),
+  tradeDraft: (p) => engine.tradeDraft(p || {}),
+  saveTrade: (p) => engine.saveTrade(p || {}),
+  fillTrade: (id, p) => engine.fillTrade(String(id || ''), p || {}),
+  moveTrade: (id, p) => engine.moveTrade(String(id || ''), p || {}),
+  closeTrade: (id, p) => engine.closeTrade(String(id || ''), p || {}),
+  reopenTrade: (id) => engine.reopenTrade(String(id || '')),
+  deleteTrade: (id) => engine.deleteTrade(String(id || '')),
+  tradeBooking: (id, tx, yes) => engine.tradeBooking(String(id || ''), String(tx || ''), Boolean(yes)),
   weeklyReview: () => engine.weeklyReview(),
   reportData: (year) => engine.reportData(year),
   exportReport: (year) => printReport(year),
@@ -422,6 +441,7 @@ app.whenReady().then(() => {
   const store = new Store(dataDir);
   secrets = new Secrets(app.getPath('userData'), safeStorage);
   engine = new Engine({ store, services, secrets, notify });
+  engine.backupEnv = { documents: app.getPath('documents') };
   engine.on('change', pushState);
   engine.on('live', pushLive);
   engine.on('settings', (s, before) => { applySettings(s, before); pushState(); });

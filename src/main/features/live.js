@@ -81,8 +81,9 @@ module.exports = {
     };
     const open = this.positionRows ? this.ledger.open.map((p) => this.instruments[p.key]?.symbol).filter(Boolean) : [];
     for (const s of open) add(s);
-    for (const s of [...open, ...this.watchlist.map((w) => w.symbol)]) { const p = s && fxPair(this.base, this.quotes[s]?.currency); if (p) add(p); }
+    for (const s of [...open, ...this.trades.filter((t) => t.status !== 'closed').map((t) => t.symbol), ...this.watchlist.map((w) => w.symbol)]) { const p = s && fxPair(this.base, this.quotes[s]?.currency); if (p) add(p); }
     if (open.some((s) => /-(EUR)$/.test(s))) add('EURUSD=X');
+    for (const t of this.trades) if (t.status !== 'closed') add(t.symbol); // a stop needs the current price more than an idea
     for (const w of this.watchlist) if (w.symbol && w.decision !== 'verworfen') add(w.symbol);
     if (this.settings.benchmark?.symbol) add(this.settings.benchmark.symbol);
     for (const s of this._liveExtra || []) add(s);
@@ -143,7 +144,7 @@ module.exports = {
         this._liveDirty = false;
         for (const k of this.chartCache.keys()) if (k.includes('|1D|')) this.chartCache.delete(k);
         this.emit('live', this.livePatch());
-        if (Date.now() - (this._liveAlerts || 0) > 15e3) { this._liveAlerts = Date.now(); this.checkAlerts(); this.checkPlans(); this.checkWatchTargets(); }
+        if (Date.now() - (this._liveAlerts || 0) > 15e3) { this._liveAlerts = Date.now(); this.checkAlerts(); this.checkPlans(); this.checkTrades({ live: true }); this.checkWatchTargets(); }
       }, this.settings.live?.everyMs || 1000);
       this._liveTimer.unref?.();
     }
@@ -163,6 +164,7 @@ module.exports = {
       at: Date.now(),
       rows: Object.fromEntries(rows.filter((r) => r.priced).map((r) => [r.key, { price: r.price, priceLocal: r.priceLocal, value: r.value, dayPct: r.dayPct, dayAbs: r.dayAbs, unreal: r.unreal, unrealPct: r.unrealPct, weight: r.weight }])),
       watch: Object.fromEntries(this.watchlistRows().filter((w) => w.price).map((w) => [w.id, { price: w.price, dayPct: w.dayPct }])),
+      trades: this.tradesLive(),
       totals: t,
     };
   },

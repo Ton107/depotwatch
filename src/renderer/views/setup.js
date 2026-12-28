@@ -1,7 +1,7 @@
 import { h, fill, add } from '../lib/dom.js';
 import { pct } from '../lib/format.js';
 import { attempt, seg, riskBadge, RISK_NAMES, toast, logo, spinner } from '../lib/ui.js';
-import { importBox } from './data.js';
+import { importBox, restoreLink } from './data.js';
 import { CLAUDE_KEY_HINT } from './settings.js';
 import { resetCompanies } from '../lib/company/view.js';
 import { resetDepth } from '../lib/company/claude.js';
@@ -58,6 +58,7 @@ function welcome(el, s, ctx, nav) {
       h('li', null, h('b', null, 'Deine Daten bleiben auf diesem Computer. '), 'Es gibt kein Konto und keinen Server. Abgefragt werden nur Kurse, Termine und Schlagzeilen, ohne Stückzahlen oder Beträge.'),
       h('li', null, h('b', null, 'Keine Anlageberatung. '), 'Depotwatch rechnet nach und erinnert dich an deine eigenen Regeln. Die Entscheidungen triffst du.'),
       h('li', null, h('b', null, 'Etwa 3 Minuten. '), 'Du kannst jeden Schritt überspringen.')),
+    s.empty ? h('p', { class: 'small mute' }, 'Neuer Computer? ', restoreLink(ctx, { label: 'Sicherung laden …', after: () => { W = null; ctx.go('overview'); } })) : null,
     nav(1, { label: 'Los geht’s' }));
 }
 
@@ -142,6 +143,9 @@ function rules(el, s, ctx, nav) {
         field('… innerhalb von (Handelstagen)', 'knifeDays', '', { min: 1, max: 60 })),
       field('Rally-Bremse: Anstieg ab (%)', 'momentumPct', 'Warnt, wenn du einem starken Anstieg hinterherkaufst.', { min: 0, max: 200 }),
       field('Abstand zu Quartalszahlen (Tage)', 'earningsBlackoutDays', 'Warnt vor Käufen kurz vor den Zahlen.', { min: 0, max: 30 }),
+      h('div', { class: 'form-row' },
+        field('Swing-Trades: Chance zu Risiko mindestens', 'minCrv', '2 heißt: Das Ziel ist doppelt so weit weg wie der Stop.', { min: 0, max: 20 }),
+        field('Swing-Trades: Risiko pro Trade (% des Depots)', 'tradeRiskPct', 'So viel verlierst du höchstens, wenn der Stop greift.', { min: 0, max: 100 })),
       h('div', { class: 'form-row' },
         field(`Kleinste sinnvolle Order (${s.base})`, 'minOrder', 'Darunter frisst die Gebühr zu viel.', { min: 0 }),
         field(`Gebühr pro Order (${s.base})`, 'fee', 'Bei Trade Republic 1 €.', { min: 0 }))),

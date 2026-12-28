@@ -21,7 +21,7 @@ export const OCCASIONS = [
   { id: 'notiz', name: 'Notiz', kind: 'note', ask: 'Was denkst du gerade?' },
 ];
 const occasion = (id) => OCCASIONS.find((o) => o.id === id) || OCCASIONS[OCCASIONS.length - 1];
-const NAMES = { ...Object.fromEntries(OCCASIONS.map((o) => [o.id, o.name])), review: 'These geprüft', devil: 'Advocatus Diaboli', 'check-buy': 'Kauf-Check', 'check-sell': 'Verkaufs-Check', claude: 'Claude-Analyse' };
+const NAMES = { ...Object.fromEntries(OCCASIONS.map((o) => [o.id, o.name])), review: 'These geprüft', devil: 'Advocatus Diaboli', 'check-buy': 'Kauf-Check', 'check-sell': 'Verkaufs-Check', 'trade-start': 'Swing-Trade', 'trade-end': 'Trade beendet', claude: 'Claude-Analyse' };
 const KIND = { note: 'Notiz', review: 'Überprüfung', decision: 'Entscheidung' };
 
 const facts = new Map();   // id -> { at, data }

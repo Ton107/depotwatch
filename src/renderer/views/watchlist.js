@@ -6,6 +6,7 @@ import { securityPicker } from '../lib/picker.js';
 import { decisionModal, planModal, planCard } from './position.js';
 import { openCompany } from './company.js';
 import { watchFigures } from './companies.js';
+import { tradeLines } from '../lib/trade.js';
 
 const form = { query: '', symbol: '', name: '', isin: '', pick: null, quote: null, reason: '', decision: 'beobachten', target: '' };
 let mode = 'prices';
@@ -53,6 +54,9 @@ export function render(root, s, ctx) {
       } }, 'Hinzufügen')),
     h('p', { class: 'mute small' }, 'Mit einer Kaufmarke meldet sich Depotwatch, sobald der Kurs darunter fällt. Für einen Einstieg in Schritten gibt es den Tranchenplan.'))));
 
+  // trades in values that are not in the depot yet
+  const trades = s.trades.list.filter((t) => t.status !== 'closed' && !t.key);
+  if (trades.length) root.append(card('Swing-Trades', null, tradeLines(s, ctx, trades)));
   if (!s.watchlist.length) { root.append(h('p', { class: 'mute' }, 'Noch keine Einträge.')); return; }
   const open = (w) => { const own = s.positions.find((p) => p.symbol === w.symbol); openCompany(ctx, { id: `W:${w.symbol}`, key: own?.key || '' }); };
   if (s.watchlist.length > 0) root.append(h('div', { class: 'co-bar' }, seg([['prices', 'Kurse und Entscheidungen'], ['figures', 'Kennzahlen']], mode, (m) => { mode = m; ctx.rerender(); }, 'Ansicht')));

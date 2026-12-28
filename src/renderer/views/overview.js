@@ -3,7 +3,8 @@ import { money, pct, price, cls, num, CLASS_NAMES, STATUS_NAMES, relDay, dayName
 import { kpi, logo, card, emptyState, riskBadge, seg } from '../lib/ui.js';
 import { treemap } from '../lib/viz.js';
 import { chartCard } from '../lib/chartcard.js';
-import { importBox } from './data.js';
+import { importBox, restoreLink } from './data.js';
+import { tradeLines } from '../lib/trade.js';
 
 export function render(root, s, ctx) {
   if (s.empty) {
@@ -12,6 +13,7 @@ export function render(root, s, ctx) {
       emptyState('Importiere dein Depot',
         'Depotwatch liest deine Buchungen ein, rechnet Einstand, Tagesperformance, Gewinne seit Kauf, Dividenden und Steuern aus und zeigt alles in der Menüleiste. Deine Daten bleiben auf diesem Computer.'),
       importBox(ctx),
+      h('p', { class: 'small mute' }, 'Neuer Computer? ', restoreLink(ctx, { label: 'Sicherung laden …' })),
       h('div', { class: 'grid3' },
         card('1. Export holen', null, h('p', null, 'Trade Republic: In der App oder unter app.traderepublic.com den Transaktionsexport als CSV herunterladen. Andere Broker: eine CSV mit Datum, Typ, ISIN, Stück und Kurs, oder eine einfache Bestandsliste.')),
         card('2. Datei hierher ziehen', null, h('p', null, 'Depotwatch erkennt das Format, legt alle Positionen an und sucht die passenden Kurssymbole. Doppelte Buchungen werden beim erneuten Import übersprungen.')),
@@ -44,7 +46,7 @@ export function render(root, s, ctx) {
 
   root.append(h('div', { class: 'grid2', style: { gridTemplateColumns: 'minmax(0,2fr) minmax(0,1fr)' } },
     h('div', { style: { display: 'grid', gap: '18px', alignContent: 'start' } }, chartCard({ key: 'portfolio', title: 'Depot', base: B }), mapCard(s, ctx)),
-    h('div', { style: { display: 'grid', gap: '18px', alignContent: 'start' } }, glanceCard(s, ctx), radarCard(s, ctx), nextCard(s, ctx))));
+    h('div', { style: { display: 'grid', gap: '18px', alignContent: 'start' } }, glanceCard(s, ctx), tradesCard(s, ctx), radarCard(s, ctx), nextCard(s, ctx))));
 
   root.append(positionsTable(s, ctx));
 }
@@ -88,9 +90,16 @@ function glanceCard(s, ctx) {
   for (const c of out.slice(0, 2)) tasks.push(h('button', { class: 'task', type: 'button', onclick: () => ctx.go('allocation') }, riskBadge(c.cls, { short: true }), `${c.name}: ${pct(c.pct, { sign: false, decimals: 0 })} statt ${pct(c.target, { sign: false, decimals: 0 })}`));
   const missing = s.positions.filter((p) => !p.thesis).length;
   if (missing) tasks.push(h('button', { class: 'task', type: 'button', onclick: () => ctx.go('journal') }, h('span', { class: 'tag' }, String(missing)), `Position${missing > 1 ? 'en' : ''} ohne These`));
+  if (s.backup?.error) tasks.unshift(h('button', { class: 'task', type: 'button', onclick: () => ctx.go('data') }, h('span', { class: 'tag bad' }, '!'), 'Sicherung hat nicht geklappt'));
+  else if (!s.backup?.auto && s.settings.backup?.hint !== false) tasks.push(h('button', { class: 'task', type: 'button', title: 'Thesen und Journal liegen bisher nur auf diesem Computer', onclick: () => ctx.go('data') }, h('span', { class: 'tag' }, 'neu'), 'Automatische Sicherung einschalten'));
   return card('Auf einen Blick', h('button', { class: 'link', type: 'button', onclick: () => ctx.go('week') }, 'Wochenrückblick'),
     h('div', { class: 'glance' }, fig('7 Tage', pr.week), fig('30 Tage', pr.month), fig('Seit Jahresbeginn', pr.ytd)),
     tasks.length ? h('div', { class: 'tasks' }, tasks) : h('p', { class: 'mute small', style: { marginTop: '10px' } }, 'Keine offenen Aufgaben. Zielaufteilung im grünen Bereich.'));
+}
+
+function tradesCard(s, ctx) {
+  const list = s.trades.list.filter((t) => t.status !== 'closed');
+  return list.length ? card('Swing-Trades', s.trades.stats ? h('button', { class: 'link', type: 'button', onclick: () => ctx.go('journal') }, 'Auswertung') : null, tradeLines(s, ctx, list)) : '';
 }
 
 function radarCard(s, ctx) {

@@ -21,11 +21,11 @@ const nf = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 1, notation: 
 /** Live prices for all candle charts on screen: { yahooSymbol: price }. */
 export function tickCandles(prices) { for (const c of cards.values()) c.tick(prices); }
 
-export function priceChart({ symbol, name, trades }) {
+export function priceChart({ symbol, name, trades, lines }) {
   const old = cards.get(symbol);
-  if (old) { old.trades = trades || old.trades; if (Date.now() - old.at > 60e3) old.load(); return old.el; }
+  if (old) { old.trades = trades || old.trades; if (lines) { const was = JSON.stringify(old.lines); old.lines = lines; if (was !== JSON.stringify(lines)) old.redraw(); } if (Date.now() - old.at > 60e3) old.load(); return old.el; }
 
-  const self = { at: 0, trades: trades || [] };
+  const self = { at: 0, trades: trades || [], lines: lines || [] };
   const svg = h('svg:svg', { role: 'img', 'aria-label': `Kerzenchart ${name || symbol}`, tabindex: 0 });
   const read = h('div', { class: 'pc-read small' });
   const box = h('div', { class: 'pc-box' }, svg);
@@ -85,6 +85,7 @@ export function priceChart({ symbol, name, trades }) {
     const maKeys = prefs.ma ? Object.keys(LINES).filter((k) => I[k]) : [];
     for (const k of maKeys) for (let i = from; i < to; i++) if (isNum(I[k][i]) && I[k][i] < hi * 1.25 && I[k][i] > lo * 0.75) { hi = Math.max(hi, I[k][i]); lo = Math.min(lo, I[k][i]); }
     if (prefs.bb) for (let i = from; i < to; i++) { if (isNum(I.bbUp[i])) hi = Math.max(hi, I.bbUp[i]); if (isNum(I.bbLow[i])) lo = Math.min(lo, I.bbLow[i]); }
+    for (const l of self.lines) if (l.price < hi * 1.3 && l.price > lo * 0.75) { hi = Math.max(hi, l.price); lo = Math.min(lo, l.price); }
     const pad = (hi - lo) * 0.06 || hi * 0.02; hi += pad; lo -= pad;
     const Y = (v) => ((hi - v) / (hi - lo)) * hP;
     const text = (x, y, t, cls = 'ax', anchor = 'start') => S(svg, 'text', { x, y, class: cls, 'text-anchor': anchor }, null, t);
@@ -124,6 +125,12 @@ export function priceChart({ symbol, name, trades }) {
       m.append(h('svg:title', null, `${buy ? 'Kauf' : 'Verkauf'} ${date(t.date)}: ${t.shares.toLocaleString('de-DE', { maximumFractionDigits: 4 })} Stück`));
     }
 
+    // stop, entry and target of a swing trade
+    for (const l of self.lines) {
+      if (l.price > hi || l.price < lo) continue;
+      S(svg, 'line', { x1: 0, x2: W - pR, y1: Y(l.price), y2: Y(l.price), class: 'plan' }, { stroke: l.color });
+      const t = text(W - pR - 6, Y(l.price) - 5, `${l.label} ${f(l.price)}`, 'plan-t', 'end'); t.style.fill = l.color;
+    }
     for (const [y, t] of marks) text(4, y, t);
 
     let top = hP + gap;
@@ -193,7 +200,7 @@ export function priceChart({ symbol, name, trades }) {
   new ResizeObserver(() => draw()).observe(box);
 
   Object.assign(self, {
-    el, load,
+    el, load, redraw: queue,
     tick(prices) {
       const p = prices[symbol];
       if (!(p > 0) || !d || !el.isConnected) return;

@@ -14,7 +14,7 @@ let usageAsked = false;
 let info = null;
 const diag = { busy: false, results: null };
 const eod = { busy: false, result: null, error: '' };
-const HEALTH = { quotes: 'Kurse', live: 'Livekurse', company: 'Geschäftszahlen', search: 'Symbolsuche', macro: 'Makro-Kalender', earningsTv: 'Quartalszahlen (TradingView)', earningsYahoo: 'Quartalszahlen (Yahoo)', news: 'Schlagzeilen', claude: 'Claude', autoImport: 'Auto-Import' };
+const HEALTH = { quotes: 'Kurse', live: 'Livekurse', company: 'Geschäftszahlen', search: 'Symbolsuche', macro: 'Makro-Kalender', earningsTv: 'Quartalszahlen (TradingView)', earningsYahoo: 'Quartalszahlen (Yahoo)', news: 'Schlagzeilen', claude: 'Claude', autoImport: 'Auto-Import', backup: 'Sicherung' };
 
 export function render(root, s, ctx) {
   const st = s.settings;
@@ -56,6 +56,7 @@ export function render(root, s, ctx) {
       check('Radar meldet „Neu bewerten“', st.notifications.radar, (v) => ({ notifications: { radar: v } })),
       check('Morgens wichtige Termine des Tages', st.notifications.calendarDay, (v) => ({ notifications: { calendarDay: v } })),
       check('Tranche eines Tranchenplans erreicht', st.notifications.plans !== false, (v) => ({ notifications: { plans: v } })),
+      check('Swing-Trade: Einstieg, Stop oder Ziel erreicht', st.notifications.trades !== false, (v) => ({ notifications: { trades: v } })),
       check('Review nach Quartalszahlen', st.notifications.earningsReview !== false, (v) => ({ notifications: { earningsReview: v } })),
       check('Kill-Kriterium wackelt oder ist eingetreten', st.notifications.killCheck !== false, (v) => ({ notifications: { killCheck: v } }), 'Messbare Kriterien wie „Bruttomarge fällt unter 60 %“ prüft Depotwatch nach jeden Quartalszahlen selbst.'),
       check('Wochenrückblick am Sonntagabend', st.notifications.weekly !== false, (v) => ({ notifications: { weekly: v } })),
@@ -88,7 +89,8 @@ export function render(root, s, ctx) {
       h('div', { class: 'form-row' }, ruleField('Fallendes Messer ab (%)', 'knifeDropPct'), ruleField('in Handelstagen', 'knifeDays', { min: 1 })),
       h('div', { class: 'form-row' }, ruleField('Rally-Bremse ab (%)', 'momentumPct'), ruleField('Abstand zu Quartalszahlen (Tage)', 'earningsBlackoutDays')),
       h('div', { class: 'form-row' }, ruleField(`Kleinste Order (${s.base})`, 'minOrder'), ruleField(`Gebühr pro Order (${s.base})`, 'fee')),
-      h('p', { class: 'mute small' }, 'Der Entscheidungs-Check prüft Käufe und Verkäufe gegen diese Regeln. 0 schaltet eine Regel ab. Die Grenze pro Einzelwert steht unter „Depot“.'))),
+      h('div', { class: 'form-row' }, ruleField('Swing: Chance-Risiko ab (x : 1)', 'minCrv'), ruleField('Swing: Risiko pro Trade (%)', 'tradeRiskPct', { max: 100 })),
+      h('p', { class: 'mute small' }, 'Der Entscheidungs-Check prüft Käufe und Verkäufe gegen diese Regeln. 0 schaltet eine Regel ab. Das Risiko pro Trade ist der Anteil deines Depots, den du am Stop höchstens verlierst. Die Grenze pro Einzelwert steht unter „Depot“.'))),
     card('Import', null, h('div', { class: 'form' },
       check('Neue Trade-Republic-Exporte aus dem Downloads-Ordner automatisch importieren', st.autoImport?.downloads, (v) => ({ autoImport: { downloads: v } }), 'Depotwatch liest dort nur CSV-Dateien im Format des Trade-Republic-Exports. Doppelte Buchungen werden übersprungen.'),
       st.autoImport?.downloads && ai ? h('div', { class: 'notice ' + (ai.ok ? 'info' : 'bad') }, ai.msg) : null))));

@@ -34,14 +34,6 @@ const NOTES_SCHEMA = {
   required: ['notes'],
 };
 
-/** Price before or after the regular US session, from the live stream. */
-function extended(q) {
-  const x = q?.ext;
-  if (!x || !(x.price > 0) || !(q.price > 0) || Date.now() - x.time > 12 * 3600e3) return null;
-  const hour = Number(new Date(x.time).toLocaleString('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }));
-  return { price: x.price, pct: (x.price / q.price - 1) * 100, label: hour < 10 ? 'vorbörslich' : 'nachbörslich', time: x.time };
-}
-
 class Engine extends EventEmitter {
   /**
    * @param {object} deps
@@ -87,6 +79,7 @@ class Engine extends EventEmitter {
     this.memo = s.get('memo', { notified: {} });
     this.importLog = s.get('import-log', null);
     this.plans = s.get('plans', []);
+    this.trades = this.loadTrades(s.get('trades', []));
     this.earnings = s.get('cache-earnings', { at: 0, bySymbol: {}, diag: '' });
     this.earningsManual = s.get('earnings-manual', {});
     this.risk = s.get('cache-risk', { day: null, byKey: {} });
@@ -103,7 +96,7 @@ class Engine extends EventEmitter {
       journal: this.journal, alerts: this.alerts, watchlist: this.watchlist, 'cache-quotes': this.quotes,
       'cache-daily': this.daily, 'cache-radar': this.radar, 'cache-calendar': this.calendar,
       'cache-logos': this.logos, memo: this.memo, 'import-log': this.importLog,
-      plans: this.plans, 'cache-earnings': this.earnings, 'earnings-manual': this.earningsManual, 'cache-risk': this.risk,
+      plans: this.plans, trades: this.trades, 'cache-earnings': this.earnings, 'earnings-manual': this.earningsManual, 'cache-risk': this.risk,
     };
     this.store.set(name, map[name]);
   }
@@ -159,6 +152,7 @@ class Engine extends EventEmitter {
     }
     for (const w of this.watchlist) if (w.symbol) syms.add(w.symbol);
     for (const p of this.plans || []) if (p.active !== false && p.symbol) syms.add(p.symbol);
+    for (const t of this.trades || []) if (t.status !== 'closed') syms.add(t.symbol);
     if (this.settings.benchmark?.symbol) syms.add(this.settings.benchmark.symbol);
     return [...syms];
   }
@@ -369,6 +363,7 @@ class Engine extends EventEmitter {
     this.checkAlerts();
     this.checkDayMoves();
     this.checkPlans();
+    this.checkTrades();
     this.checkWatchTargets();
     this.changed();
   }
@@ -428,7 +423,7 @@ class Engine extends EventEmitter {
         thesis: Boolean(theses && (theses.thesis || (theses.kill || []).length)),
         reviewDue: Boolean(theses?.reviewDate && theses.reviewDate <= localDay()),
         quoteTime: q?.time || 0,
-        ext: extended(q),
+        ext: D.extended(q),
       };
     });
     const total = rows.reduce((a, r) => a + r.value, 0);
@@ -505,6 +500,7 @@ class Engine extends EventEmitter {
       dataSources: this.dataSourcesInfo(),
       update: this.updateInfo(),
       live: this.liveInfo(),
+      backup: this.backupState(),
       jobs: this.claudeJobs().filter((j) => j.state === 'running').map((j) => ({ id: j.id, title: j.title, startedAt: j.startedAt })),
       deep: { model: this.deepModel(), depth: this.depthOf() },
       status: this.status,
@@ -537,6 +533,7 @@ class Engine extends EventEmitter {
       calendar: { fetched: this.calendar.fetched, diag: this.calendar.diag, events: upcomingEvents, next: cal.nextImportant(upcomingEvents), running: this.status.calendar.running || this.status.earnings.running, msg: this.status.calendar.msg },
       earnings: { at: this.earnings.at, diag: this.earnings.diag, running: this.status.earnings.running },
       plans,
+      trades: this.tradesView(),
       taxPlan: this.taxPlan(positions),
       health: this.health,
       reviews: { thesis: positions.filter((r) => r.reviewDue).length, earnings: positions.filter((r) => r.earnings?.reviewDue).length },
@@ -1257,7 +1254,7 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
       app: 'depotwatch', version: VERSION, exportedAt: new Date().toISOString(),
       transactions: this.txs, instruments, theses: this.theses, journal: this.journal,
       alerts: this.alerts, watchlist: this.watchlist, settings: this.settings,
-      plans: this.plans, earningsManual: this.earningsManual, companyNotes: this.companyNotes(),
+      plans: this.plans, trades: this.trades, earningsManual: this.earningsManual, companyNotes: this.companyNotes(),
     }, null, 1);
   }
 
@@ -1274,10 +1271,16 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
     this.alerts = Array.isArray(j.alerts) ? j.alerts : [];
     this.watchlist = Array.isArray(j.watchlist) ? j.watchlist : [];
     this.plans = Array.isArray(j.plans) ? j.plans : [];
+    this.trades = this.loadTrades(j.trades);
     this.earningsManual = j.earningsManual && typeof j.earningsManual === 'object' ? j.earningsManual : {};
-    if (j.settings) this.settings = mergeDeep(DEFAULT_SETTINGS, j.settings);
+    if (j.settings) {
+      const place = this.settings.backup;
+      this.settings = mergeDeep(DEFAULT_SETTINGS, j.settings);
+      if (this.settings.claude) this.settings.claude.model = modelId(this.settings.claude.model);
+      this._backupPlaceAfterRestore(place);
+    }
     if (j.companyNotes && typeof j.companyNotes === 'object') { this.store.set('company-notes', j.companyNotes); this._cnotes = null; }
-    for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'settings', 'plans', 'earnings-manual']) this.save(n);
+    for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'settings', 'plans', 'trades', 'earnings-manual']) this.save(n);
     this._hist = null;
     this.recompute();
     this.afterDataChange();
@@ -1285,7 +1288,7 @@ Gib für jeden Termin einen Eintrag zurück: {"notes":[{"i":0,"text":"..."}]}`;
   }
 
   resetAll() {
-    for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'cache-quotes', 'cache-daily', 'cache-radar', 'cache-calendar', 'memo', 'import-log', 'plans', 'cache-earnings', 'earnings-manual', 'cache-risk', 'cache-macro-history', 'cache-fundamentals', 'cache-company', 'company-notes', 'cache-macro']) this.store.remove(n);
+    for (const n of ['transactions', 'instruments', 'theses', 'journal', 'alerts', 'watchlist', 'cache-quotes', 'cache-daily', 'cache-radar', 'cache-calendar', 'memo', 'import-log', 'plans', 'trades', 'cache-earnings', 'earnings-manual', 'cache-risk', 'cache-macro-history', 'cache-fundamentals', 'cache-company', 'company-notes', 'cache-macro']) this.store.remove(n);
     this.macroHist = {};
     this._hist = null;
     this.load();
@@ -1309,11 +1312,13 @@ Object.assign(Engine.prototype,
   require('./features/earnings'),
   require('./features/risk'),
   require('./features/decisions'),
+  require('./features/trades'),
   require('./features/reports'),
   require('./features/events'),
   require('./features/logos'),
   require('./features/fundamentals'),
   require('./features/datasources'),
+  require('./features/backup'),
   require('./features/live'),
   require('./features/company'),
   require('./features/analyst'),

@@ -123,4 +123,12 @@ function lastSession(rows, mid) {
   return { day, abs, pct: total - abs > 0 ? (abs / (total - abs)) * 100 : 0 };
 }
 
-module.exports = { startOfDay, endOfDay, is24h, dayQuote, dayPct, dayPosition, dayChart, lastSession, STEP };
+/** Price before or after the regular US session, from the live stream. */
+function extended(q) {
+  const x = q?.ext;
+  if (!x || !(x.price > 0) || !(q.price > 0) || Date.now() - x.time > 12 * 3600e3) return null;
+  const hour = Number(new Date(x.time).toLocaleString('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }));
+  return { price: x.price, pct: (x.price / q.price - 1) * 100, label: hour < 10 ? 'vorbörslich' : 'nachbörslich', time: x.time };
+}
+
+module.exports = { startOfDay, endOfDay, is24h, dayQuote, dayPct, dayPosition, dayChart, lastSession, extended, STEP };

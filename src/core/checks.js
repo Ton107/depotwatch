@@ -10,6 +10,7 @@ const pctS = (v) => `${v > 0 ? '+' : v < 0 ? '−' : '±'}${fmt(Math.abs(v))} %`
 const SELL_REASONS = {
   kill: 'Ein Kill-Kriterium ist eingetreten',
   done: 'Die These ist aufgegangen, das Kursziel ist erreicht',
+  stop: 'Mein Stop ist erreicht (Swing-Trade)',
   better: 'Ich habe eine bessere Anlage gefunden',
   rebalance: 'Rebalancing: Die Position ist zu groß geworden',
   cash: 'Ich brauche das Geld',
@@ -26,18 +27,19 @@ function buyChecks(c) {
   const r = c.rules || {};
   const out = [];
   const base = c.base || 'EUR';
-  // thesis
-  if (c.thesis?.has && c.thesis.killCount) out.push(check('thesis', 'ok', 'These mit Kill-Kriterien vorhanden', `${c.thesis.killCount} Kill-Kriterien, Überzeugung ${c.thesis.conviction || '–'}/5.`));
+  // a swing trade is measured by stop, target and risk, a long-term purchase by its thesis
+  if (c.trade) out.push(...c.trade);
+  else if (c.thesis?.has && c.thesis.killCount) out.push(check('thesis', 'ok', 'These mit Kill-Kriterien vorhanden', `${c.thesis.killCount} Kill-Kriterien, Überzeugung ${c.thesis.conviction || '–'}/5.`));
   else if (c.thesis?.has) out.push(check('thesis', 'warn', 'These ohne Kill-Kriterien', 'Lege fest, woran du merkst, dass du falsch liegst, bevor du kaufst.'));
   else out.push(check('thesis', c.isNew ? 'stop' : 'warn', 'Keine schriftliche These', c.isNew ? 'Schreib vor dem ersten Kauf auf, warum du kaufst und wann du wieder aussteigst. Eine Vorlage hilft dabei.' : 'Für diese Position fehlt eine These.'));
 
   // what the accounts say
   if (c.fund) {
     const F = c.fund, weak = F.weaknesses?.length || 0;
-    out.push(check('fundamental', F.bad >= 3 ? 'stop' : F.bad >= 1 || F.warn >= 5 ? 'warn' : 'ok', `Fundamental-Check: ${F.good} von ${F.total} gut`, weak ? F.weaknesses.slice(0, 2).join(' ') : 'Keine Regel schlägt an.'));
-    if (Number.isFinite(F.rank)) out.push(check('value', F.rank >= 85 ? 'warn' : 'info', F.rank >= 85 ? 'Teuer gegenüber der eigenen Geschichte' : F.rank <= 35 ? 'Günstiger bewertet als üblich' : 'Bewertung im üblichen Bereich', F.valueText || ''));
+    out.push(check('fundamental', c.trade ? (F.bad >= 3 ? 'warn' : 'info') : F.bad >= 3 ? 'stop' : F.bad >= 1 || F.warn >= 5 ? 'warn' : 'ok', `Fundamental-Check: ${F.good} von ${F.total} gut`, weak ? F.weaknesses.slice(0, 2).join(' ') : 'Keine Regel schlägt an.'));
+    if (Number.isFinite(F.rank) && !c.trade) out.push(check('value', F.rank >= 85 ? 'warn' : 'info', F.rank >= 85 ? 'Teuer gegenüber der eigenen Geschichte' : F.rank <= 35 ? 'Günstiger bewertet als üblich' : 'Bewertung im üblichen Bereich', F.valueText || ''));
     if (F.killed) out.push(check('kill', 'stop', 'Ein Kill-Kriterium ist eingetreten', F.killed));
-  } else if (c.assetClass === 'STOCK') out.push(check('fundamental', 'info', 'Keine Geschäftszahlen geladen', 'Öffne einmal den Reiter Fundamental, dann prüft Depotwatch auch die Zahlen.'));
+  } else if (c.assetClass === 'STOCK' && !c.trade) out.push(check('fundamental', 'info', 'Keine Geschäftszahlen geladen', 'Öffne einmal den Reiter Fundamental, dann prüft Depotwatch auch die Zahlen.'));
 
   // concentration
   if (r.maxPositionPct > 0 && Number.isFinite(c.weightAfter)) {
@@ -48,7 +50,7 @@ function buyChecks(c) {
   if (c.cls && Number.isFinite(c.classPctAfter) && Number.isFinite(c.classTarget)) {
     const over = c.classPctAfter - c.classTarget;
     const tol = r.tolerance ?? 5;
-    out.push(check('class', over > tol ? 'warn' : 'ok', `Risikoklasse ${c.cls} ${c.className}: danach ${fmt(c.classPctAfter)} %`, over > tol ? `Dein Ziel sind ${fmt(c.classTarget)} %. Der Kauf schiebt die Klasse ${fmt(over)} Prozentpunkte darüber.` : `Ziel ${fmt(c.classTarget)} % (Toleranz ±${tol}).`));
+    out.push(check('class', over > tol ? (c.trade ? 'info' : 'warn') : 'ok', `Risikoklasse ${c.cls} ${c.className}: danach ${fmt(c.classPctAfter)} %`, over > tol ? `Dein Ziel sind ${fmt(c.classTarget)} %. Der Kauf schiebt die Klasse ${fmt(over)} Prozentpunkte darüber.` : `Ziel ${fmt(c.classTarget)} % (Toleranz ±${tol}).`));
   }
   // radar
   if (c.radar === 'betroffen') out.push(check('radar', 'stop', 'Radar: Neu bewerten', `Es gibt eine gravierende Meldung: ${c.radarTitle || ''}. Erst einordnen, dann kaufen.`));
@@ -57,7 +59,7 @@ function buyChecks(c) {
   // earnings
   if (Number.isFinite(c.earningsDays) && c.earningsDays >= 0) {
     const lim = r.earningsBlackoutDays ?? 5;
-    out.push(check('earnings', c.earningsDays <= lim ? 'warn' : 'ok', c.earningsDays <= lim ? `Quartalszahlen in ${c.earningsDays} Tagen` : `Nächste Zahlen in ${c.earningsDays} Tagen`, c.earningsDays <= lim ? `Nach den Zahlen schwankt der Kurs oft stark. Deine Regel: ${lim} Tage Abstand, sonst bewusst entscheiden.` : ''));
+    out.push(check('earnings', c.earningsDays <= lim ? 'warn' : 'ok', c.earningsDays <= lim ? `Quartalszahlen in ${c.earningsDays} Tagen` : `Nächste Zahlen in ${c.earningsDays} Tagen`, c.earningsDays <= lim ? `${c.trade ? 'Nach den Zahlen kann der Kurs über Nacht unter deinen Stop springen, dann ist der Verlust größer als geplant.' : 'Nach den Zahlen schwankt der Kurs oft stark.'} Deine Regel: ${lim} Tage Abstand, sonst bewusst entscheiden.` : c.trade ? 'Bis dahin sollte der Trade beendet oder der Stop nachgezogen sein.' : ''));
   }
   // falling knife and momentum chasing
   const days = r.knifeDays || 5;
@@ -69,7 +71,7 @@ function buyChecks(c) {
   }
   if (Number.isFinite(c.fromHigh)) out.push(check('high', 'info', `Abstand zum 52-Wochen-Hoch: ${pctS(c.fromHigh * 100)}`, ''));
   // tranche plan
-  if (c.plan) {
+  if (c.plan && !c.trade) {
     const st = c.plan.status || {};
     if (c.plan.complete) out.push(check('plan', 'info', 'Tranchenplan abgeschlossen', 'Alle Tranchen sind gekauft. Ein weiterer Kauf geht über den Plan hinaus.'));
     else if (st.reached) out.push(check('plan', 'ok', `Tranche ${st.tranche} ist erreicht`, `Geplant: ${eur(c.plan.next.amount, base)}.`));
@@ -93,6 +95,13 @@ function sellChecks(c) {
   if (!reason) out.push(check('reason', 'stop', 'Kein Verkaufsgrund gewählt', 'Halte fest, warum du verkaufst. Das ist später die wichtigste Zeile im Journal.'));
   else if (reason === 'emotion') out.push(check('reason', 'warn', 'Verkauf aus dem Bauch', c.thesis?.killCount ? 'Keines deiner Kill-Kriterien ist als verletzt markiert. Lies deine These noch einmal, bevor du verkaufst.' : 'Ohne These fehlt der Maßstab. Schreib kurz auf, was sich geändert hat.'));
   else out.push(check('reason', 'ok', SELL_REASONS[reason] || reason, reason === 'kill' && c.thesis?.killCount ? 'Genau dafür sind Kill-Kriterien da.' : ''));
+
+  // a running swing trade has its own plan for the sale
+  const t = c.trade;
+  if (t?.state === 'stop') out.push(check('trade', 'ok', `Swing-Trade: Dein Stop bei ${t.stop} ist erreicht`, `Kurs ${t.price}, das sind ${t.r}. Verkaufen entspricht deinem Plan.`));
+  else if (t?.state === 'target') out.push(check('trade', 'ok', `Swing-Trade: Dein Ziel bei ${t.target} ist erreicht`, `Kurs ${t.price}, das sind ${t.r}.`));
+  else if (t?.state === 'missed') out.push(check('trade', 'warn', `Swing-Trade: Dein Stop bei ${t.stop} war schon erreicht`, `Der Kurs hat sich erholt und steht bei ${t.price} (${t.r}). Nach deinem Plan wärst du schon draußen.`));
+  else if (t) out.push(check('trade', 'warn', `Swing-Trade: Weder Stop noch Ziel ist erreicht (${t.r})`, `Stop ${t.stop}, Ziel ${t.target}, Kurs ${t.price}. Was hat sich seit dem Kauf geändert?`));
 
   if (Number.isFinite(c.gain)) {
     if (c.gain > 0) {

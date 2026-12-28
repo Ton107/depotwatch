@@ -929,3 +929,50 @@ table.cmp tr > :first-child:not(.ck) { left: 0; } table.cmp tr > :first-child:no
 table.cmp tbody tr.click:hover td { background: var(--panel2); }
 @media (max-width: 1100px) { .scen-c .nf { grid-template-columns: minmax(0, 1fr) 82px; } .scen-c { padding: 12px; } }
 table.bonds tbody th { font-size: inherit; font-weight: 600; color: var(--ink); text-transform: none; } table.bonds tbody tr:last-child > * { border-bottom: 0; }
+
+/* ---------- swing trades */
+.stack.tight { gap: 12px; }
+.stack.tight p { margin: 0; }
+.tr-top, .tr-when { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.tr-top:empty { display: none; }
+.form-row.tr-f { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); align-items: start; }
+.tr-f .hint { min-height: 1.45em; }
+.tr-chips { display: grid; gap: 6px; }
+.tr-chips .chips.suggest { margin: 0; }
+.tr-chips .chips.suggest > .mute { width: 30px; }
+.tr-out { display: grid; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--panel2); }
+.tr-out p { margin: 0; }
+.glance.tr-g { grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
+.rb { display: grid; gap: 6px; padding-top: 6px; }
+.rb-t { position: relative; height: 10px; border-radius: 5px; background: var(--line); }
+.rb-t i { position: absolute; top: 0; height: 100%; }
+.rb-risk { background: color-mix(in srgb, var(--down) 60%, var(--panel)); }
+.rb-gain { background: color-mix(in srgb, var(--up) 45%, var(--panel)); }
+.rb-safe { background: var(--up); }
+.rb-t i:first-child { border-radius: 5px 0 0 5px; }
+.rb-t .rb-gain { border-radius: 0 5px 5px 0; }
+.rb-t .rb-in { width: 2px; height: 16px; top: -3px; margin-left: -1px; background: var(--ink2); }
+.rb-t .rb-now { width: 12px; height: 12px; top: -1px; margin-left: -6px; border-radius: 50%; background: var(--ink); border: 2px solid var(--panel); box-shadow: 0 0 0 1px var(--ink); transition: left .4s; }
+.rb-l { position: relative; display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.rb-l span { display: grid; }
+.rb-l span:nth-child(2) { position: absolute; transform: translateX(-50%); text-align: center; }
+.rb-l span:last-child { text-align: right; }
+.rb-l small { font-size: 11px; font-weight: 550; color: var(--mute); }
+.tr-list { display: grid; }
+.tr-list:empty { display: none; }
+.tr-line { all: unset; cursor: pointer; display: flex; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); }
+.tr-line:first-child { border-top: 0; padding-top: 0; }
+.tr-line:hover .n b { color: var(--accent); }
+.tr-line:focus-visible { outline: 2px solid var(--accent); }
+.tr-line .n, .tr-done summary .n { flex: 1; min-width: 0; display: grid; }
+.tr-line .n b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-line small, .tr-done small { font-size: 12px; font-weight: 400; }
+.tr-line > b, .tr-done summary > b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tr-done { border-top: 1px solid var(--line); }
+.tr-done summary { display: flex; gap: 10px; align-items: center; padding: 8px 0; cursor: pointer; list-style: none; }
+.tr-done summary::-webkit-details-marker { display: none; }
+.tr-done summary .n { font-weight: 600; }
+.tr-done[open] { padding-bottom: 10px; }
+.stat-list dd.tx { text-align: left; font-weight: 400; }
+.pc .plan { stroke-width: 1.5; stroke-dasharray: 7 4; }
+.pc .plan-t { font-size: 11px; font-weight: 700; paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }

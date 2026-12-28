@@ -6,6 +6,7 @@
  */
 const C = require('../../core/checks');
 const TR = require('../../core/tranches');
+const TD = require('../../core/trade');
 const R = require('../../core/risk');
 const T = require('../../core/targets');
 const cal = require('../../core/calendar');
@@ -27,9 +28,10 @@ function taxRate(churchRate = 0) {
 
 module.exports = {
   /**
-   * @param {object} p {key?, symbol?, watchId?, side: 'buy'|'sell', amount?, shares?, reason?}
+   * @param {object} p {key?, symbol?, watchId?, side: 'buy'|'sell', amount?, shares?, reason?, trade?}
+   *   trade: a swing trade {currency, entry, stop, target, shares, trigger}, checked by the trade rules
    */
-  async decisionCheck({ key, symbol, watchId, side = 'buy', amount, shares, reason } = {}) {
+  async decisionCheck({ key, symbol, watchId, side = 'buy', amount, shares, reason, trade } = {}) {
     const rows = this.positionRows();
     const total = rows.reduce((a, r) => a + r.value, 0);
     const w = watchId ? this.watchlist.find((x) => x.id === watchId) : null;
@@ -80,7 +82,7 @@ module.exports = {
       if (c) fund = { good: c.check.good, total: c.check.total, warn: c.check.counts.warn, bad: c.check.counts.bad, weaknesses: c.check.weaknesses.map((w) => w.text), rank: c.figures.rank, valueText: c.sentences[0] || '', killed: Object.values(th?.autoKill?.results || {}).filter((x) => x.status === 'verletzt').map((x) => x.text).join(' ') };
     }
 
-    let checks, facts;
+    let checks, facts, draft = null;
     if (side === 'sell') {
       const pos = this.ledger.open.find((p) => p.key === key);
       if (!pos) throw new Error('Diese Position ist nicht im Depot.');
@@ -110,11 +112,13 @@ module.exports = {
         cryptoShortShares: pos.assetClass === 'CRYPTO' ? shortShares : 0, cryptoFreeDay: nextFree ? cal.localDay(nextFree) : undefined,
         earningsDays, weightNow: row?.weight || 0, weightAfter: total - value > 0 ? (((row?.value || 0) - value) / (total - value)) * 100 : 0,
         cls, classTarget: targets[cls], classPctAfter: total - value > 0 ? ((classValue - value) / (total - value)) * 100 : 0,
+        trade: this._tradeForSale(key),
       };
       checks = C.sellChecks(ctx);
       facts = { shares: sh, value, gain, taxEstimate: ctx.taxEstimate, remainingAllowance: remaining };
     } else {
-      const amt = Number(amount) > 0 ? Number(amount) : Number(shares) > 0 && price ? Number(shares) * price : 0;
+      if (trade) draft = await this.tradeDraft({ ...trade, key, symbol: sym, watchId });
+      const amt = draft ? draft.plan.amount || 0 : Number(amount) > 0 ? Number(amount) : Number(shares) > 0 && price ? Number(shares) * price : 0;
       const valueNow = row?.value || 0;
       const lim = rules.maxPositionPct;
       const soon = cal.upcoming(this.calendar.events).filter((e) => e.kind !== 'earnings' && e.importance >= 3 && daysUntil(e.ts) <= 2)
@@ -128,6 +132,7 @@ module.exports = {
         fee: rules.fee ?? 1, cash: this.ledger.cash,
         plan: pv ? { complete: pv.complete, next: pv.next, status: pv.status } : null,
         macroSoon: soon,
+        trade: draft ? TD.checks({ plan: draft.plan, rules: draft.rules, atr: draft.atr, zones: draft.zones, high: draft.high, trigger: trade.trigger, cur: draft.currency, base }) : null,
       };
       checks = C.buyChecks(ctx);
       facts = { amount: amt, shares: price ? amt / price : undefined, weightAfter: ctx.weightAfter, classPctAfter: ctx.classPctAfter, maxAmount: Number.isFinite(ctx.maxAmount) ? ctx.maxAmount : null };
@@ -135,7 +140,7 @@ module.exports = {
     return {
       side, key: key || null, symbol: sym || null, watchId: w?.id || null, name, base,
       price, priceLocal: quote?.price, currency: quote?.currency || base,
-      cls, className: R.CLASSES[cls].name, checks, overall: C.overall(checks), facts,
+      cls, className: R.CLASSES[cls].name, checks, overall: C.overall(checks), facts, trade: draft,
       reasons: C.SELL_REASONS,
     };
   },

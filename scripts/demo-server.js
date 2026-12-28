@@ -27,6 +27,10 @@ const noKeys = process.argv.includes('--ohne-keys');
 const demoSecrets = { keys: noKeys ? {} : { eodhd: 'demo-key-123456' }, claude: noKeys ? null : 'demo', getApiKey() { return this.claude; }, available: () => false, getKey(id) { return this.keys[id] || null; }, async setKey(id, k) { if (!/^[A-Za-z0-9._-]{8,128}$/.test(String(k || '').trim())) throw new Error('Das sieht nicht wie ein API-Key aus.'); this.keys[id] = String(k).trim(); return { persisted: false }; }, clearKey(id) { delete this.keys[id]; } };
 const engine = new Engine({ store: new Store(dir), services: fake, secrets: demoSecrets, notify: (t, b) => console.log(`[Mitteilung] ${t}: ${b}`) });
 
+// a pretended home folder with iCloud Drive for the weekly copy
+engine.backupEnv = { home: path.join(dir, 'home'), platform: 'darwin', vars: {} };
+fs.mkdirSync(path.join(dir, 'home', 'Library', 'Mobile Documents', 'com~apple~CloudDocs'), { recursive: true });
+
 engine.on('change', () => {
   const data = `event: state\ndata: ${JSON.stringify(engine.snapshot())}\n\n`;
   for (const res of clients) res.write(data);
@@ -81,6 +85,11 @@ const API = {
   exportTransactions: unsupported,
   backup: unsupported,
   restore: unsupported,
+  backupInfo: () => engine.backupInfo(),
+  enableBackup: () => engine.enableBackup(),
+  backupNow: () => engine.backupNow(),
+  chooseBackupFolder: unsupported,
+  showBackupFolder: () => true,
   resetAll: () => { engine.resetAll(); return true; },
   openExternal: () => true,
   showDataFolder: () => true,
@@ -109,6 +118,14 @@ const API = {
   previewTranches: (p) => makeTranches(p || {}),
   savePlan: (p) => engine.savePlan(p || {}),
   deletePlan: (id) => engine.deletePlan(id),
+  tradeDraft: (p) => engine.tradeDraft(p || {}),
+  saveTrade: (p) => engine.saveTrade(p || {}),
+  fillTrade: (id, p) => engine.fillTrade(String(id || ''), p || {}),
+  moveTrade: (id, p) => engine.moveTrade(String(id || ''), p || {}),
+  closeTrade: (id, p) => engine.closeTrade(String(id || ''), p || {}),
+  reopenTrade: (id) => engine.reopenTrade(String(id || '')),
+  deleteTrade: (id) => engine.deleteTrade(String(id || '')),
+  tradeBooking: (id, tx, yes) => engine.tradeBooking(String(id || ''), String(tx || ''), Boolean(yes)),
   weeklyReview: () => engine.weeklyReview(),
   reportData: (y) => engine.reportData(y),
   exportReport: unsupported,
@@ -183,6 +200,25 @@ const server = http.createServer(async (req, res) => {
   fs.createReadStream(file).pipe(res);
 });
 
+/** Swing trades: one running with a raised stop, one waiting for its entry, five finished ones. */
+function demoTrades() {
+  const day = (back) => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10), now = (sym) => engine.priceFor(sym, 'EUR').price, r2 = (v) => Math.round(v * 100) / 100;
+  const add = (symbol, name, entry, stop, target, shares, back, more) => engine.trades.push({
+    id: `demo-${engine.trades.length}`, key: Object.values(engine.instruments).find((i) => i.symbol === symbol)?.key || null, symbol, name, assetClass: 'STOCK', currency: 'EUR', status: 'closed',
+    createdAt: `${day(back)}T10:00:00.000Z`, day: day(back), entry: r2(entry), stop: r2(stop), stop0: r2(stop), target: r2(target), shares, fxIn: 1, trigger: '', log: [], told: {}, exits: [], ...more,
+  });
+  const sold = (price, back, shares) => ({ exits: [{ day: day(back), price, shares, fx: 1 }] });
+  add('ALV.DE', 'Allianz', 342, 331, 366, 8, 150, { ...sold(364.9, 131, 8), trigger: 'Ausbruch über das Hoch vom Frühjahr' });
+  add('NVDA', 'NVIDIA', 139.5, 131, 158, 12, 120, { ...sold(130.8, 114, 12), trigger: 'Rücksetzer an die 50-Tage-Linie' });
+  add('GOOGL', 'Alphabet (A)', 236, 226, 258, 10, 96, { ...sold(257.4, 74, 10), trigger: 'Gute Zahlen, Lücke gehalten' });
+  add('SHL.DE', 'Siemens Healthineers', 44.2, 42.6, 48, 60, 70, { ...sold(45.1, 63, 60), trigger: 'Boden bei 43 €' });
+  add('MSFT', 'Microsoft', 428, 413, 462, 5, 58, { ...sold(405, 44, 5), hitDay: day(49), trigger: 'Rücksetzer nach den Zahlen' });
+  const a = now('ALV.DE'), m = now('ASML.AS');
+  add('ALV.DE', 'Allianz', a * 0.952, a * 0.92, a * 1.055, 7, 16, { status: 'open', stop: r2(a * 0.966), stopDay: day(4), trigger: 'Rücksetzer an die Unterstützung, Dividende im Rücken', log: [{ at: `${day(4)}T10:00:00.000Z`, kind: 'raised', from: r2(a * 0.92), to: r2(a * 0.966) }] });
+  add('ASML.AS', 'ASML Holding', m * 0.955, m * 0.92, m * 1.04, 1, 3, { status: 'planned', dir: 'down', trigger: 'Rücksetzer in die alte Ausbruchszone' });
+  engine.save('trades');
+}
+
 (async () => {
   if (engine.hasEodhd()) await engine.eodPlan();
   if (!process.argv.includes('--empty')) {
@@ -199,6 +235,7 @@ const server = http.createServer(async (req, res) => {
     await engine.watchAdd({ symbol: 'ASML.AS', name: 'ASML Holding', reason: 'Monopol bei EUV-Lithografie. Bewertung gerade zu hoch, warte auf Rücksetzer.', decision: 'verworfen' });
     await engine.watchAdd({ symbol: 'MSFT', name: 'Microsoft', reason: 'Cloud und Software mit hoher Kapitalrendite. Einstieg in Tranchen.', decision: 'beobachten', targetPrice: 470 });
     await engine.savePlan({ symbol: 'MSFT', name: 'Microsoft', budget: 1500, count: 3, mode: 'price', stepPct: 6 });
+    demoTrades();
     await engine.refreshEarnings({ force: true });
     await engine.portfolioHistory().catch(() => null);
     await engine.computeRisk({ force: true });

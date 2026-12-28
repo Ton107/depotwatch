@@ -4,6 +4,7 @@ import { card, logo } from '../lib/ui.js';
 import { journalForm, journalList } from '../lib/journal.js';
 import { thesisTemplate } from '../lib/templates.js';
 import { openCompany } from './company.js';
+import { tradeStats, tradeLines } from '../lib/trade.js';
 
 let filter = 'all';
 let query = '';
@@ -40,6 +41,7 @@ export function render(root, s, ctx) {
         shown.length ? journalList(shown.slice(0, shownMax), ctx, names) : h('p', { class: 'mute small' }, s.journal.length ? 'Kein Eintrag passt dazu.' : 'Noch keine Einträge.'),
         shown.length > shownMax ? h('button', { class: 'btn small', type: 'button', onclick: () => { shownMax += 50; ctx.rerender(); } }, `Ältere anzeigen (${shown.length - shownMax})`) : null)),
     h('div', { class: 'stack' },
+      s.trades.list.length ? card('Swing-Trades', null, h('div', { class: 'stack tight' }, tradeLines(s, ctx, s.trades.list.filter((t) => t.status !== 'closed')), tradeStats(s))) : null,
       card(`Zu tun (${todo.length})`, null, todo.length ? h('div', { class: 'todo-list' }, todo) : h('p', { class: 'mute small' }, 'Nichts fällig.')),
       card(`Deine Thesen (${withT.length})`, null, withT.length ? h('div', { class: 'todo-list' }, withT.map((x) => line(x, [thesisTemplate(x.t.type)?.name, '★'.repeat(x.t.conviction || 0), x.t.lastOutcome ? `zuletzt ${x.t.lastOutcome}` : null, x.t.reviewDate ? `prüfen am ${date(x.t.reviewDate)}` : null, x.held ? null : 'Watchlist'].filter(Boolean).join(' · ')))) : h('p', { class: 'mute small' }, 'Öffne eine Aktie und schreib unter „These & Journal“ auf, warum du sie hältst.')),
       without.length ? card(`Ohne These (${without.length})`, null, h('div', { class: 'todo-list' }, without.map((x) => line(x, `${pct(x.weight, { sign: false, decimals: 1 })} des Depots`)))) : null)));

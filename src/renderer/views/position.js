@@ -8,6 +8,7 @@ import { drafts, draft } from '../lib/drafts.js';
 import { journalForm, journalList, prefillJournal } from '../lib/journal.js';
 import { companyView } from '../lib/company/view.js';
 import { priceChart } from '../lib/pricechart.js';
+import { tradeForm, tradeCard } from '../lib/trade.js';
 
 const tabs = new Map();   // key -> 'overview' | 'fundamental' | 'thesis' | 'tx'
 const kinds = new Map();  // key -> 'line' | 'candles'
@@ -109,7 +110,9 @@ export function render(root, s, ctx) {
     return;
   }
 
-  if (ins?.symbol) root.append(priceArea(ctx, { key, symbol: ins.symbol, name: item.name, base: B }));
+  const trades = s.trades.list.filter((t) => t.status !== 'closed' && t.key === key);
+  if (trades.length) root.append(h('div', { class: trades.length > 1 ? 'grid2' : 'stack' }, trades.map((t) => tradeCard(s, t))));
+  if (ins?.symbol) root.append(priceArea(ctx, { key, symbol: ins.symbol, name: item.name, base: B, trades }));
   if (p) {
     root.append(h('div', { class: 'grid3' },
       card(null, null, h('dl', { class: 'stat-list' },
@@ -304,47 +307,65 @@ const OVERALL = {
 };
 
 export async function decisionModal(ctx, { key, symbol, watchId, name, side = 'buy' }) {
-  const st = { side, amount: '', shares: '', reason: '', note: '', result: null, busy: false };
+  const st = { side, swing: false, amount: '', shares: '', reason: '', note: '', result: null, busy: false };
+  const tradable = Boolean(symbol || ctx.state.instruments.find((i) => i.key === key)?.symbol);
+  let trade = null; // the form of a swing trade, made when it is first needed
   await modal((close) => {
     const form = h('div', { class: 'form' });
+    const go = h('div');
     const out = h('div', { class: 'check-out' });
+    const swing = () => st.side === 'buy' && st.swing;
+    // other numbers need a new check; the fields stay in place, so typing goes on
+    const changed = (typed) => { if (typed && st.result) { st.result = null; drawOut(); } drawGo(); };
     const run = async () => {
-      st.busy = true; draw();
-      st.result = await attempt(() => ctx.api.decisionCheck({ key, symbol, watchId, side: st.side, amount: Number(st.amount) || undefined, shares: Number(st.shares) || undefined, reason: st.reason || undefined }));
-      st.busy = false; draw();
+      st.busy = true; drawGo();
+      const t = swing() ? trade.values() : null;
+      const r = await attempt(() => ctx.api.decisionCheck({ key, symbol, watchId, side: st.side, ...(t ? { trade: t } : { amount: Number(st.amount) || undefined, shares: Number(st.shares) || undefined, reason: st.reason || undefined }) }));
+      st.result = r; st.busy = false; draw();
+    };
+    const save = async (e) => {
+      const r = st.result, btn = e.currentTarget;
+      btn.disabled = true; // a second click would save it twice
+      const ok = swing() ? await attempt(() => ctx.api.saveTrade({ ...trade.values(), note: st.note }), 'Trade gespeichert, die Entscheidung steht im Journal')
+        : await attempt(() => ctx.api.saveDecision({ side: r.side, key: r.key, symbol: r.symbol, name: r.name, checks: r.checks, note: st.note }), 'Entscheidung im Journal gespeichert');
+      if (ok) close(true); else btn.disabled = false;
     };
     const draw = () => {
       fill(form,
-        key ? seg([['buy', 'Kauf'], ['sell', 'Verkauf']], st.side, (v) => { st.side = v; st.result = null; draw(); }, 'Art') : null,
-        st.side === 'buy'
+        h('div', { class: 'actions' }, key ? seg([['buy', 'Kauf'], ['sell', 'Verkauf']], st.side, (v) => { st.side = v; st.result = null; draw(); }, 'Art') : null,
+          st.side === 'buy' && tradable ? seg([[false, 'Langfristig'], [true, 'Swing-Trade']], st.swing, (v) => { st.swing = v; st.result = null; if (v) trade ||= tradeForm({ key, symbol, watchId }, {}, changed); draw(); }, 'Wofür kaufst du?') : null),
+        swing() ? trade.el : st.side === 'buy'
           ? h('label', { class: 'field' }, `Betrag (${ctx.state.base})`, h('input', { type: 'number', step: 'any', min: 0, value: st.amount, placeholder: 'z. B. 500', oninput: (e) => { st.amount = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') run(); } }))
           : h('div', { class: 'form-row' },
             h('label', { class: 'field' }, 'Stück (leer = alles)', h('input', { type: 'number', step: 'any', min: 0, value: st.shares, oninput: (e) => { st.shares = e.target.value; } })),
             h('label', { class: 'field' }, 'Grund', h('select', { onchange: (e) => { st.reason = e.target.value; } },
               h('option', { value: '' }, 'Bitte wählen …'),
               Object.entries(st.result?.reasons || REASONS).map(([k, l]) => h('option', { value: k, selected: st.reason === k }, l))))),
-        h('div', null, h('button', { class: 'btn primary', type: 'button', disabled: st.busy, onclick: run }, st.busy ? [spinner(), ' prüfe …'] : 'Prüfen')));
+        go);
+      drawGo();
+      drawOut();
+    };
+    const drawGo = () => fill(go, h('button', { class: 'btn' + (st.result && swing() ? '' : ' primary'), type: 'button', disabled: st.busy || (swing() && !trade.ready()), onclick: run }, st.busy ? [spinner(), ' prüfe …'] : st.result && swing() ? 'Noch einmal prüfen' : 'Prüfen'));
+    const drawOut = () => {
       const r = st.result;
       fill(out, r ? [
         h('div', { class: 'verdict ' + OVERALL[r.overall][0] }, h('b', null, OVERALL[r.overall][1]), h('span', null, OVERALL[r.overall][2])),
         h('ul', { class: 'checks' }, r.checks.map((c) => h('li', { class: c.status }, h('span', { class: 'ic', 'aria-hidden': 'true' }, STATUS_ICON[c.status]), h('div', null, h('b', null, c.title), c.detail ? h('div', { class: 'small mute' }, c.detail) : null)))),
         h('label', { class: 'field' }, 'Deine Begründung (kommt mit ins Journal)', h('textarea', { value: st.note, oninput: (e) => { st.note = e.target.value; }, placeholder: 'Warum entscheidest du so?' })),
-        h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: async () => {
-          const ok = await attempt(() => ctx.api.saveDecision({ side: r.side, key: r.key, symbol: r.symbol, name: r.name, checks: r.checks, note: st.note }), 'Entscheidung im Journal gespeichert');
-          if (ok) close(true);
-        } }, 'Entscheidung im Journal speichern'), h('span', { class: 'mute small' }, 'Später siehst du, ob die Regeln recht hatten.')),
+        h('div', { class: 'actions' }, swing() ? [h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Trade speichern'), h('span', { class: 'mute small' }, 'Depotwatch kauft und verkauft nichts. Leg den Stop auch bei deinem Broker an.')]
+          : [h('button', { class: 'btn', type: 'button', onclick: save }, 'Entscheidung im Journal speichern'), h('span', { class: 'mute small' }, 'Später siehst du, ob die Regeln recht hatten.')]),
       ] : null);
     };
     draw();
     return [
       h('h2', null, `Entscheidungs-Check: ${name}`),
-      h('p', { class: 'mute small' }, 'Prüft deine eigenen Regeln mit den Daten, die Depotwatch hat: Geschäftszahlen, Bewertung, Gewicht, Risikoklasse, Radar, Quartalszahlen, Kursverlauf, Tranchenplan, Steuern. Die Entscheidung triffst du.'),
+      h('p', { class: 'mute small' }, 'Prüft deine eigenen Regeln mit den Daten, die Depotwatch hat. Langfristige Käufe misst es an deiner These und den Geschäftszahlen, Swing-Trades an Stop, Ziel und Risiko. Die Entscheidung triffst du.'),
       form, out,
       h('footer', null, h('button', { class: 'btn', type: 'button', onclick: () => close(false) }, 'Schließen')),
     ];
   }, { wide: true });
 }
-const REASONS = { kill: 'Ein Kill-Kriterium ist eingetreten', done: 'Die These ist aufgegangen', better: 'Bessere Anlage gefunden', rebalance: 'Rebalancing', cash: 'Ich brauche das Geld', tax: 'Freibetrag oder Verluste nutzen', emotion: 'Bauchgefühl, Angst, Ärger' };
+const REASONS = { stop: 'Mein Stop ist erreicht (Swing-Trade)', kill: 'Ein Kill-Kriterium ist eingetreten', done: 'Die These ist aufgegangen', better: 'Bessere Anlage gefunden', rebalance: 'Rebalancing', cash: 'Ich brauche das Geld', tax: 'Freibetrag oder Verluste nutzen', emotion: 'Bauchgefühl, Angst, Ärger' };
 
 // ------------------------------------------------------------------ risk class
 export async function riskDialog(ctx, p) {
@@ -547,16 +568,19 @@ export function companyOpts(s, ctx, key) {
 function focusJournal() { setTimeout(() => { const el = document.getElementById('journal-card'); el?.scrollIntoView({ behavior: 'smooth', block: 'start' }); el?.querySelector('textarea')?.focus(); }, 80); }
 
 /** Line over days to years, or candles with indicators. */
-export function priceArea(ctx, { key, symbol, name, base }) {
+export function priceArea(ctx, { key, symbol, name, base, trades = [] }) {
   const kind = kinds.get(key) || 'line';
   const sw = seg([['line', 'Linie'], ['candles', 'Kerzen & Indikatoren']], kind, (k) => { kinds.set(key, k); ctx.rerender(); }, 'Chart');
   if (kind === 'line') return h('div', { class: 'pa' }, h('div', { class: 'pa-sw' }, sw), chartCard({ key, title: 'Kurs', base }));
   const box = h('div');
-  const chart = priceChart({ symbol, name });
+  const chart = priceChart({ symbol, name, lines: tradeMarks(trades) });
   box.append(chart);
   if (!/^W:/.test(key)) ctx.api.listTransactions({ key }).then((l) => priceChart({ symbol, name, trades: l.filter((t) => t.type === 'BUY' || t.type === 'SELL') })).catch(() => {});
   return h('div', { class: 'pa' }, h('div', { class: 'pa-sw' }, sw), card('Kurs', null, box));
 }
+
+/** Entry, stop and target of running and waiting trades as lines in the candle chart, in the currency of the exchange. */
+export const tradeMarks = (trades) => trades.filter((t) => t.k > 0).flatMap((t) => [['Stop', t.stop, 'var(--down)'], ['Einstieg', t.fill || t.entry, 'var(--ink2)'], ['Ziel', t.target, 'var(--up)']].map(([label, v, color]) => ({ label, price: v / t.k, color })));
 
 export function txTable(list, B) {
   if (!list.length) return h('p', { class: 'mute' }, 'Keine Buchungen.');
