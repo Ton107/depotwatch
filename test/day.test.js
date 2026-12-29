@@ -91,3 +91,18 @@ test('measuring: gain without new money, chained returns, spans', async () => {
   assert.ok(Math.abs(M.perYear(21, 2 * 365.25 * day) - 10) < 1e-9);
   assert.equal(M.perYear(5, 30 * day), undefined);
 });
+
+test('measuring: new money can turn the value line against the result', async () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/renderer/lib/measure.js'), 'utf8');
+  const M = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
+  const day = 864e5, line = (...rows) => rows.map(([d, v, n]) => ({ t: d * day, v, n }));
+  // 2,000 paid in on day 6, a loss of 800 over the whole time: the line rises all the same
+  const buys = line([0, 10000, 0], [3, 9900, 0], [6, 11500, 2000], [9, 11200, 2000]);
+  assert.deepEqual(M.turned(buys, 0, 9 * day), { flow: 2000, up: true });
+  assert.equal(M.turned(buys, 0, 3 * day), null, 'no new money in this time');
+  assert.equal(M.turned(line([0, 1000, 0], [5, 1200, 100]), 0, 5 * day), null, 'the depot gained and the line rises');
+  assert.deepEqual(M.turned(line([0, 1000, 0], [5, 600, -500]), 0, 5 * day), { flow: -500, up: false }, 'sold more than bought');
+  assert.equal(M.turned(buys, 20 * day, 30 * day), null, 'outside the chart');
+  // the times of a phase lie between two points of a thinned-out chart
+  assert.deepEqual(M.turned(buys, 0.4 * day, 9.3 * day), { flow: 2000, up: true });
+});

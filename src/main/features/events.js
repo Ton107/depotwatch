@@ -165,9 +165,7 @@ module.exports = {
       const hit = impact(a, b);
       if (!hit) return null;
       const m = move(bench, a, b);
-      const least = depot ? (p.shock ? [0.018, 0.03] : [0.045, 0.07]) : [Infinity, p.shock ? 0.05 : 0.12];
-      if (!((m ?? 0) * p.dir >= least[0] || hit.ret * p.dir >= least[1])) return null;
-      if (!depot && !p.only && !((m ?? 0) * p.dir >= 0.015)) return null; // the market did not move along
+      if (!P.hits(p, { depot, own: hit.ret, bench: m })) return null;
       return { from: a, to: b, dir: p.dir, title: p.title, short: p.short, reason: p.reason, fromNews: p.fromNews, bench: m, ...hit, score: Math.max(Math.abs(depot ? m ?? 0 : 0), Math.abs(hit.ret) * 0.7) * (p.dir < 0 ? 1 : 0.55) };
     };
     const out = [];

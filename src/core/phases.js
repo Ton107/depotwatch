@@ -15,12 +15,12 @@ const daysBetween = (a, b) => (Date.parse(b) - Date.parse(a)) / DAY;
 const PHASES = [
   { from: '2007-10-09', to: '2009-03-09', dir: -1, title: 'Finanzkrise', short: 'Finanzkrise', reason: 'Der US-Immobilienmarkt brach ein, Banken gerieten ins Wanken. Der Zusammenbruch von Lehman Brothers im September 2008 löste eine weltweite Krise aus.' },
   { from: '2015-08-17', to: '2015-08-25', dir: -1, title: 'China-Sorgen', short: 'China', reason: 'China wertete den Yuan ab, die Börse in Shanghai brach ein. Anleger fürchteten einen Abschwung der Weltwirtschaft.' },
-  { from: '2018-09-20', to: '2018-12-24', dir: -1, title: 'Zinsen und Handelsstreit', short: 'Zinsen', reason: 'Die US-Notenbank hob die Zinsen weiter an, dazu kam der Handelsstreit zwischen den USA und China.' },
+  { from: '2018-09-20', to: '2018-12-24', dir: -1, title: 'Zinsen und Handelsstreit', short: 'Handelsstreit', reason: 'Die US-Notenbank hob die Zinsen weiter an, dazu kam der Handelsstreit zwischen den USA und China.' },
   { from: '2020-02-19', to: '2020-03-23', dir: -1, title: 'Corona-Crash', short: 'Corona', reason: 'Die Pandemie breitete sich weltweit aus, ganze Volkswirtschaften gingen in den Lockdown.' },
   { from: '2020-03-23', to: '2020-06-08', dir: 1, title: 'Erholung nach Corona', short: 'Erholung', reason: 'Notenbanken und Regierungen stützten die Wirtschaft mit Billionen, die ersten Länder öffneten wieder.' },
   { from: '2022-01-03', to: '2022-10-12', dir: -1, title: 'Ukraine-Krieg und Zinswende', short: 'Ukraine, Zinsen', reason: 'Die Inflation stieg auf den höchsten Stand seit Jahrzehnten, die Notenbanken hoben die Zinsen im Rekordtempo an. Der Überfall Russlands auf die Ukraine im Februar trieb die Energiepreise zusätzlich.' },
   { from: '2023-03-08', to: '2023-03-15', dir: -1, title: 'Bankenbeben', short: 'Banken', reason: 'Die Silicon Valley Bank brach zusammen, kurz darauf geriet die Credit Suisse in Not.' },
-  { from: '2023-07-31', to: '2023-10-27', dir: -1, title: 'Hohe Zinsen', short: 'Zinsen', reason: 'Die Rendite zehnjähriger US-Anleihen stieg bis auf 5 %. Anleger stellten sich auf länger hohe Zinsen ein.' },
+  { from: '2023-07-31', to: '2023-10-27', dir: -1, title: 'Hohe Zinsen', short: 'Hohe Zinsen', reason: 'Die Rendite zehnjähriger US-Anleihen stieg bis auf 5 %. Anleger stellten sich auf länger hohe Zinsen ein.' },
   { from: '2024-07-16', to: '2024-08-05', dir: -1, title: 'Yen-Schock', short: 'Yen-Schock', reason: 'Japan erhöhte die Zinsen, billig in Yen finanzierte Wetten wurden hektisch aufgelöst. Dazu kam ein schwacher US-Arbeitsmarktbericht.' },
   { from: '2024-12-17', to: '2024-12-18', dir: -1, shock: true, title: 'Fed bremst Zinshoffnung', short: 'Fed', reason: 'Die US-Notenbank senkte zwar den Leitzins, stellte für 2025 aber deutlich weniger Senkungen in Aussicht.' },
   { from: '2025-01-24', to: '2025-01-27', dir: -1, shock: true, title: 'DeepSeek-Schock', short: 'DeepSeek', reason: 'Das chinesische KI-Modell DeepSeek kam mit viel weniger Rechenleistung aus. Nvidia verlor an einem Tag 17 %, weil Anleger um die Nachfrage nach KI-Chips fürchteten.' },
@@ -36,7 +36,7 @@ const PHASES = [
   { from: '2026-07-29', to: '2026-08-07', dir: 1, title: 'Erholung der KI-Werte', short: 'KI-Erholung', reason: 'Nach dem Notverkauf eines großen KI-Fonds ließ der Verkaufsdruck nach, die US-Börsen stiegen Anfang August auf Rekorde.' },
   { from: '2026-10-06', to: '2026-11-20', dir: -1, title: 'KI-Abverkauf und Nvidia-Krise', short: 'Nvidia-Krise', reason: 'Zweifel an den KI-Ausgaben, US-Renditen über 5 % und die US-Kongresswahl drückten die Kurse. Am 12. November trat Nvidia-Chef Jensen Huang zurück.' },
   { from: '2026-11-20', to: '2026-12-01', dir: 1, title: 'Huang zurück bei Nvidia', short: 'Huang zurück', reason: 'Nvidia holte Jensen Huang am 23. November als Chef zurück, die Aktie sprang um 31 % und zog die KI-Werte mit.' },
-  { from: '2026-12-01', to: '2026-12-15', dir: -1, title: 'Zinssorgen in den USA', short: 'US-Zinsen', reason: 'Die US-Notenbank hob den Leitzins am 9. Dezember auf 4,00 bis 4,25 % an, dazu kamen hohe Inflationszahlen und neue Zweifel an der KI-Finanzierung.' },
+  { from: '2026-12-01', to: '2026-12-15', dir: -1, title: 'Zinssorgen in den USA', short: 'Zinssorgen', reason: 'Die US-Notenbank hob den Leitzins am 9. Dezember auf 4,00 bis 4,25 % an, dazu kamen hohe Inflationszahlen und neue Zweifel an der KI-Finanzierung.' },
   { from: '2026-12-15', to: '2026-12-18', dir: 1, title: 'KI-Rally vor Weihnachten', short: 'KI-Rally', reason: 'Gute Nachrichten zu KI-Projekten lösten an der Wall Street den stärksten Dreitagesanstieg seit April 2025 aus.' },
 ];
 
@@ -82,6 +82,20 @@ function sellOffs(series, { min = 0.07, maxDays = 120 } = {}) {
   }
   if (series.length) flush();
   return out;
+}
+
+/**
+ * Whether a phase really hit what the chart shows. Depot: the index or the depot moved a lot and both
+ * went the same way, otherwise the market's reason explains nothing here. One security: its price moved
+ * a lot and the market went along (not needed for a phase of one industry).
+ * @param {{dir:number, shock?:boolean, only?:RegExp}} p
+ * @param {{depot:boolean, own:number, bench?:number}} m   moves over the phase, 0.05 = 5 %
+ */
+function hits(p, { depot, own, bench }) {
+  const o = own * p.dir, b = bench === undefined ? undefined : bench * p.dir;
+  if (!depot) return o >= (p.shock ? 0.05 : 0.12) && (Boolean(p.only) || (b ?? 0) >= 0.015);
+  const [index, big, along, least] = p.shock ? [0.018, 0.03, 0.005, 0.01] : [0.045, 0.07, 0.015, 0.02];
+  return ((b ?? 0) >= index || o >= big) && (b === undefined || b >= along) && o >= least;
 }
 
 const overlap = (a, b) => Math.max(0, daysBetween(a.from > b.from ? a.from : b.from, a.to < b.to ? a.to : b.to));
@@ -132,4 +146,4 @@ function topicOf(titles) {
   return { ...first, total: list.length };
 }
 
-module.exports = { PHASES, TOPICS, MAX_PHASES, snap, sellOffs, pickPhases, topicOf, overlap, indexAt, addDays, daysBetween };
+module.exports = { PHASES, TOPICS, MAX_PHASES, snap, hits, sellOffs, pickPhases, topicOf, overlap, indexAt, addDays, daysBetween };

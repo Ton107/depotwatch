@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.9.1 – 2026-12-29
+
+Die Abschnitte im Depot-Chart sagen jetzt, was sie für dein Depot bedeuten.
+
+### Geändert
+
+- **Keine gefärbte Fläche mehr in der Ansicht „Wert“.** Die Linie enthält dort auch neu eingezahltes Geld und stieg deshalb manchmal mitten in einem roten Abschnitt. Jetzt zeigt ein Balken unter dem Chart den Zeitraum. Zeigst du auf den Namen, färbt sich der Abschnitt. In „Rendite“ bleibt die Fläche, weil die Linie dort ohne neues Geld läuft.
+- **Ergebnis direkt am Namen:** Unter jedem Abschnitt steht, was dein Depot in dieser Zeit gemacht hat, ohne neu investiertes Geld, zum Beispiel „Depot −8,2 %“.
+- **Liste unter dem Chart:** zeigt, welche Positionen am meisten gekostet oder gebracht haben, und sagt es dazu, wenn die Linie nur wegen neuer Käufe steigt.
+- **Nur Abschnitte, die auch dein Depot getroffen haben:** Markt und Depot müssen in dieselbe Richtung gelaufen sein. Fällt nur eine deiner Positionen, nennt der Chart keinen Marktgrund mehr dafür.
+- **Ruhigere Farben:** In „Rendite“ und bei Einzelwerten mischt sich die Füllung unter der Linie nicht mehr mit der Farbe der Abschnitte.
+
 ## 1.9.0 – 2026-12-28
 
 Swing-Trades nach festen Regeln und eine Sicherung, an die du nicht denken musst.

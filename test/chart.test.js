@@ -77,6 +77,26 @@ test('phases: the strongest win, none overlap', () => {
   assert.deepEqual(r.map((x) => x.score), [0.1, 0.04]);
 });
 
+test('phases: only what hit both the market and the depot counts', () => {
+  const fall = { dir: -1 }, rise = { dir: 1 }, shock = { dir: -1, shock: true };
+  const depot = (p, own, bench) => P.hits(p, { depot: true, own, bench });
+  assert.equal(depot(fall, -0.08, -0.04), true, 'the depot fell a lot, the index went along');
+  assert.equal(depot(fall, -0.03, -0.05), true, 'the index fell a lot, the depot went along');
+  assert.equal(depot(fall, -0.03, -0.03), false, 'neither moved much');
+  assert.equal(depot(fall, -0.12, -0.01), false, 'one position did it: the reason of the market explains nothing');
+  assert.equal(depot(fall, -0.12, 0.02), false, 'the index rose');
+  assert.equal(depot(rise, -0.01, 0.06), false, 'a rally the depot did not take part in');
+  assert.equal(depot(rise, 0.03, 0.06), true);
+  assert.equal(depot(fall, -0.08, undefined), true, 'without an index the depot decides');
+  assert.equal(depot(shock, -0.012, -0.02), true);
+  assert.equal(depot(shock, -0.004, -0.02), false);
+  const share = (p, own, bench) => P.hits(p, { depot: false, own, bench });
+  assert.equal(share(fall, -0.15, -0.03), true);
+  assert.equal(share(fall, -0.15, -0.01), false, 'the market did not move along');
+  assert.equal(share({ dir: -1, only: /sap/i }, -0.15, 0.01), true, 'not needed for a phase of one industry');
+  assert.equal(share(fall, -0.08, -0.06), false);
+});
+
 test('phases: the topic of the headlines, or none', () => {
   const iran = ['Iran-Krieg: Dax fällt', 'Börse bricht ein, Ölpreis springt nach Angriff auf Iran', 'Straße von Hormus: Kursrutsch', 'Israel und Iran: Anleger fliehen', 'Dax schließt tief im Minus', 'Nahost-Konflikt belastet Börsen'];
   assert.equal(P.topicOf(iran).title, 'Konflikt in Nahost');

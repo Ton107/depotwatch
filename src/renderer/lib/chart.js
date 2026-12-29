@@ -9,8 +9,10 @@ import { h, clear } from './dom.js';
  *   yFmt: v => string, tip: (i, pt) => [title, ...lines],
  *   markers: [{ t, type: 'BUY'|'SELL', label }],
  *   events: [{ t, label, tone: 'up'|'down', tip: [lines] }]   numbered badges under the plot
- *   phases: [{ from, to, label, title, short, tone, active, size, tip: [lines], note }]   shaded
- *     time spans with a (short) name under the plot; note = line for the tooltip inside the span
+ *   phases: [{ from, to, label, title, short, value, tone, active, size, tip: [lines], note }]   shaded
+ *     time spans with a (short) name under the plot; value = { of, text } what the span did ("Depot",
+ *     "−8,2 %"), shown under the name if there is room; note = lines for the tooltip inside the span
+ *   quietPhases: no shading until a phase is picked by its name, for lines that do not show its move
  *   trades: [{ t, buy, sell, ... }]   own trades: small bars above the plot, buys up, sells down;
  *     trades closer than a few pixels share one bar
  *   tradeTip: trades => [lines],   tooltip of one bar
@@ -61,7 +63,7 @@ export function lineChart(box) {
     const t0 = main[0].t, t1 = main[main.length - 1].t;
     const events = (cfg.events || []).map((ev, k) => ({ ev, k })).filter(({ ev }) => ev.t >= t0 - 864e5 && ev.t <= t1 + 864e5);
     const phases = (cfg.phases || []).map((ph, k) => ({ ph, k })).filter(({ ph }) => ph.to > t0 && ph.from < t1);
-    const phaseLane = phases.length ? 24 : 0, eventLane = events.length ? 24 : 0;
+    const phaseLane = phases.length ? (phases.some(({ ph }) => ph.value) ? 38 : 24) : 0, eventLane = events.length ? 24 : 0;
     const padL = 8, padR = 64, padT = hasTrades ? 30 : 10, padB = 22 + phaseLane + eventLane;
     let lo = Infinity, hi = -Infinity;
     for (const s of series) for (const p of s.points) if (Number.isFinite(p.v)) { lo = Math.min(lo, p.v); hi = Math.max(hi, p.v); }
@@ -86,7 +88,7 @@ export function lineChart(box) {
     const phaseGeo = phases.map(({ ph, k }) => {
       const a = X(idxOf(Math.max(ph.from, t0))), b = X(idxOf(Math.min(ph.to, t1)));
       const w = Math.max(5, b - a), x1 = Math.min(a, W - padR - w), color = ph.tone === 'up' ? 'var(--up)' : 'var(--down)';
-      const el = S('rect', { x: x1, y: padT, width: w, height: H - padT - padB, class: 'phase' + (ph.active ? ' on' : '') }, { fill: color });
+      const el = S('rect', { x: x1, y: padT, width: w, height: H - padT - padB, class: 'phase' + (cfg.quietPhases ? ' quiet' : '') + (ph.active ? ' on' : '') }, { fill: color });
       const bar = S('rect', { x: x1, y: H - padB, width: w, height: 3, rx: 1.5 }, { fill: color });
       svg.append(el, bar);
       return { ph, k, x1, x2: x1 + w, el, color };
@@ -114,7 +116,7 @@ export function lineChart(box) {
       const line = (list) => list.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join('');
       const d = line(pts);
       if (src.some((p) => p.h !== undefined)) { drawHeld(s, src, pts, line); return; }
-      if (s.area) {
+      if (s.area && (!phaseGeo.length || cfg.quietPhases)) { // next to shaded phases a second colour would only mix
         svg.append(S('path', { d: `${d}L${pts[pts.length - 1][0].toFixed(1)},${H - padB}L${pts[0][0].toFixed(1)},${H - padB}Z` }, { fill: s.color, opacity: 0.08 }));
       }
       svg.append(S('path', { d, 'stroke-dasharray': s.dash || '' }, { fill: 'none', stroke: s.color, strokeWidth: s.width || 2, strokeLinejoin: 'round', strokeLinecap: 'round' }));
@@ -186,14 +188,31 @@ export function lineChart(box) {
         if (l > to || l > g.x2 || l + w < g.x1) continue; // no room next to its span: the number is enough
         Object.assign(g, { w, l, full: true });
       }
+      // what the phase did, in a second line once every name has its place; without a name only the figure
       for (const g of phaseGeo) {
-        const el = S('g', { class: 'phase-tag' + (g.ph.active ? ' on' : ''), tabindex: 0, role: 'button', 'aria-label': `${g.ph.title}: ${g.ph.note || ''}` });
-        el.append(S('rect', { x: g.l - 2, y: laneY - 11, width: g.w + 4, height: 22, 'pointer-events': 'all' }, { fill: 'none' })); // the whole name can be clicked
-        el.append(S('rect', { x: g.l, y: laneY - 8, width: 18, height: 16, rx: 5 }, { fill: g.ph.active ? g.color : 'var(--panel)', stroke: g.color, strokeWidth: 1.6 }));
-        const num = S('text', { x: g.l + 9, y: laneY + 4, 'font-size': 11, 'text-anchor': 'middle', 'font-weight': 700 }, { fill: g.ph.active ? 'var(--panel)' : 'var(--ink)' });
+        const v = g.ph.value;
+        if (!v) continue;
+        const w = g.full ? Math.max(g.w, 25 + (v.of.length + 1 + v.text.length) * 6.2) : 4 + v.text.length * 6.2, i = phaseGeo.indexOf(g);
+        const from = i ? phaseGeo[i - 1].l + phaseGeo[i - 1].w + 6 : lo - (g.full ? 0 : 6), to = (phaseGeo[i + 1] ? phaseGeo[i + 1].l - 6 : hi) - w;
+        if (from <= to) Object.assign(g, { l: Math.max(from, Math.min(to, w === g.w ? g.l : (g.x1 + g.x2 - w) / 2)), w, valued: true });
+      }
+      for (const g of phaseGeo) {
+        const el = S('g', { class: 'phase-tag' + (g.ph.active ? ' on' : ''), tabindex: 0, role: 'button', 'aria-label': [[].concat(g.ph.note || g.ph.title)[0], g.ph.value ? `${g.ph.value.of} ${g.ph.value.text}` : ''].filter(Boolean).join(', ') });
+        const x = g.full ? g.l : g.l + (g.w - 18) / 2;
+        el.append(S('rect', { x: g.l - 2, y: laneY - 11, width: g.w + 4, height: phaseLane - 3, 'pointer-events': 'all' }, { fill: 'none' })); // the whole name can be clicked
+        el.append(S('rect', { x, y: laneY - 8, width: 18, height: 16, rx: 5 }, { fill: g.ph.active ? g.color : 'var(--panel)', stroke: g.color, strokeWidth: 1.6 }));
+        const num = S('text', { x: x + 9, y: laneY + 4, 'font-size': 11, 'text-anchor': 'middle', 'font-weight': 700 }, { fill: g.ph.active ? 'var(--panel)' : 'var(--ink)' });
         num.textContent = g.ph.label;
         el.append(num);
         if (g.full) { const tx = S('text', { x: g.l + 23, y: laneY + 4, 'font-size': 11.5, 'font-weight': 600 }, { fill: 'var(--ink)' }); tx.textContent = g.ph.short || g.ph.title; el.append(tx); }
+        if (g.valued) {
+          const { of, text, tone } = g.ph.value;
+          const tx = S('text', { x: g.full ? g.l + 23 : x + 9, y: laneY + 19, 'font-size': 11, 'text-anchor': g.full ? 'start' : 'middle' }, { fill: 'var(--mute)' });
+          const v = S('tspan', { 'font-weight': 600 }, { fill: tone === 'up' ? 'var(--up)' : 'var(--down)' });
+          v.textContent = text;
+          tx.append(g.full ? `${of} ` : '', v);
+          el.append(tx);
+        }
         el.addEventListener('click', () => cfg.onPhase && cfg.onPhase(g.k));
         el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cfg.onPhase && cfg.onPhase(g.k); } });
         el.addEventListener('focus', () => markPhase(g.k));
@@ -305,11 +324,11 @@ export function lineChart(box) {
   }
 
   /** Highlights one phase (or none with -1), from the chart itself or from the list below it. */
-  let marked = -1;
-  function markPhase(k) {
-    if (!geo || k === marked) return;
-    marked = k;
-    for (const g of geo.phaseGeo) g.el.classList.toggle('hover', g.k === k);
+  let marked = -1, along = false;
+  function markPhase(k, byLine = false) { // byLine: the pointer follows the line, nobody asked for the phase itself
+    if (!geo || (k === marked && byLine === along)) return;
+    marked = k; along = byLine;
+    for (const g of geo.phaseGeo) g.el.classList.toggle('hover', g.k === k && !(byLine && cfg.quietPhases));
     cfg.onHover && cfg.onHover(k);
   }
 
@@ -372,7 +391,7 @@ export function lineChart(box) {
       }
     }
     const inside = geo.phaseGeo.find((q) => x >= q.x1 - 1 && x <= q.x2 + 1);
-    markPhase(inside ? inside.k : -1);
+    markPhase(inside ? inside.k : -1, true);
     const i = geo.indexAt(x);
     const p = geo.main[i];
     const px = geo.X(i), py = geo.Y(p.v);
@@ -380,7 +399,7 @@ export function lineChart(box) {
     geo.dot.setAttribute('cx', px); geo.dot.setAttribute('cy', py); geo.dot.style.opacity = 1;
     // next to a measured range the readout sits on top, so the tooltip moves down
     const lines = cfg.tip ? cfg.tip(i, p) : [String(p.v)];
-    if (inside?.ph.note) lines.push({ text: inside.ph.note, strong: true, color: inside.color });
+    if (inside?.ph.note) [].concat(inside.ph.note).forEach((text, q) => lines.push(q ? { text, wrap: true } : { text, strong: true, color: inside.color }));
     showTip(lines, px, r, !readout.hidden && !readoutBelow);
   });
   const inPlot = (y) => y >= geo.padT - 4 && y <= geo.H - geo.padB + 2;

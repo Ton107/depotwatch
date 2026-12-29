@@ -17,6 +17,19 @@ export function dietz(pts, i, j) {
   return { gain, flow, pct: capital > 0 ? (gain / capital) * 100 : 0 };
 }
 
+/**
+ * Whether new money turned the value line against the result between two days: it rises although
+ * the depot lost, or falls although it gained.
+ * @returns {{flow:number, up:boolean}|null}   flow = money paid in (or taken out, negative)
+ */
+export function turned(pts, from, to) {
+  const at = (t) => { let i = 0; while (i < pts.length - 1 && pts[i + 1].t <= t + 432e5) i++; return i; }; // last point of that day or before
+  const i = at(from), j = at(to);
+  if (i >= j) return null;
+  const { gain, flow } = dietz(pts, i, j), move = pts[j].v - pts[i].v;
+  return Math.abs(flow) >= 1 && move * gain < 0 ? { flow, up: move > 0 } : null;
+}
+
 /** Return between two points of a line that shows percent since its start. */
 export function chain(a, b) { return ((1 + b / 100) / (1 + a / 100) - 1) * 100; }
 

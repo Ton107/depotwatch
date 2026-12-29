@@ -496,6 +496,7 @@ td.wl-name { min-width: 240px; max-width: 380px; white-space: normal; }
 .trade-mk { pointer-events: none; }
 .ev-list h3 { font-size: 13px; margin: 16px 0 6px; color: var(--mute); font-weight: 600; }
 .ev-list:empty { display: none; }
+.ev-list { container-type: inline-size; }
 .ev-row { border-top: 1px solid var(--line); }
 .ev-head { width: 100%; display: grid; grid-template-columns: 22px 1fr auto; gap: 10px 12px; align-items: start; padding: 10px 4px; background: none; border: 0; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .ev-head:hover { background: var(--hover, rgba(127,127,127,.06)); }
@@ -519,6 +520,8 @@ td.wl-name { min-width: 240px; max-width: 380px; white-space: normal; }
 .ev-title { min-width: 0; }
 .ev-title .ev-date { margin-left: 8px; font-weight: 400; }
 .ev-title .ev-why { display: block; color: var(--ink2); max-width: 78ch; margin-top: 1px; }
+.ev-title .ev-who { display: block; color: var(--mute); max-width: 78ch; margin-top: 2px; }
+@container (max-width: 560px) { .ev-head { grid-template-columns: 22px minmax(0, 1fr); gap: 5px 12px; } .ev-impact { grid-column: 2; display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 12px; } }
 
 /* compare menu */
 .cmp-wrap { position: relative; }
@@ -664,6 +667,8 @@ td.wl-name { min-width: 240px; max-width: 380px; white-space: normal; }
 /* ---- chart: market phases, trade strip, held stretches ---- */
 .phase { opacity: .08; transition: opacity .12s; }
 .phase.hover, .phase.on { opacity: .2; }
+.phase.quiet { opacity: 0; }
+.phase.quiet.hover, .phase.quiet.on { opacity: .14; }
 .phase-tag { cursor: pointer; outline: none; }
 .phase-tag:focus-visible rect:nth-of-type(2) { stroke-width: 3; }
 .phase-tag text { pointer-events: none; }

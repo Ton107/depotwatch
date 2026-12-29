@@ -3,7 +3,7 @@ import { lineChart } from './chart.js';
 import { money, pct, price, cls } from './format.js';
 import { api } from './api.js';
 import { seg, toast } from './ui.js';
-import { dietz, chain, span, perYear } from './measure.js';
+import { dietz, chain, span, perYear, turned } from './measure.js';
 
 const prefs = new Map();   // key -> { range, mode, compare: [keys], bench, events, trades }
 const cache = new Map();   // key|range -> { at, data }
@@ -46,6 +46,7 @@ export function tickCharts(patch, s) {
 }
 
 const DAY = 864e5;
+const noon = (day) => Date.parse(day + 'T12:00:00Z');
 const dayLabel = (day, opts = { day: 'numeric', month: 'short', year: 'numeric' }) => new Date(day + 'T12:00:00Z').toLocaleDateString('de-DE', opts);
 
 /**
@@ -182,12 +183,26 @@ export function chartCard(o) {
   };
   const impactText = (e, base) => (isDepot ? `${pct(e.ret * 100)} · ${money(e.gain, base, { sign: true, decimals: 0 })}` : pct(e.ret * 100));
 
+  /** The positions that moved the depot most in a phase, in the direction it went. */
+  function moversText(x, base) {
+    const own = isDepot ? (x.contrib || []).filter((c) => c.share >= 0.1).slice(0, 2) : [];
+    return own.length ? `${x.gain < 0 ? 'Am meisten gekostet' : 'Am meisten gebracht'}: ${own.map((c) => `${c.name}\u00a0${money(c.gain, base, { sign: true, decimals: 0 }).replace(' ', '\u00a0')}`).join(', ')}.` : '';
+  }
+
+  /** The value line contains new money, so in a phase it can run against the result of the depot. */
+  function newMoneyText(x, base) {
+    const m = isDepot && p.mode !== 'return' && current.d.kind === 'history' ? turned(current.d.points, noon(x.from), noon(x.to)) : null;
+    if (!m) return '';
+    return m.up ? `Die Linie steigt hier trotzdem, weil du ${money(m.flow, base, { decimals: 0 })} neu investiert hast.`
+      : `Die Linie fällt hier trotzdem, weil du ${money(-m.flow, base, { decimals: 0 })} mehr verkauft als gekauft hast.`;
+  }
+
   function phaseTip(ph) {
     const base = current.events?.base || o.base;
     return [ph.title, spanLabel(ph.from, ph.to),
       { text: `${isDepot ? 'Depot' : 'Kurs'} ${impactText(ph, base)}`, color: ph.ret >= 0 ? 'var(--up)' : 'var(--down)' },
       Number.isFinite(ph.bench) ? { text: `${current.events.benchName} ${pct(ph.bench * 100)}`, color: 'var(--accent)' } : null,
-      { text: ph.reason, wrap: true }].filter(Boolean);
+      ...[ph.reason, moversText(ph, base), newMoneyText(ph, base)].filter(Boolean).map((text) => ({ text, wrap: true }))].filter(Boolean);
   }
 
   function eventTip(ev, base) {
@@ -290,12 +305,17 @@ export function chartCard(o) {
     const items = eventItems();
     const base = current.events?.base || o.base;
     box.classList.toggle('lanes', isHistory() && p.events);
-    const noon = (day) => Date.parse(day + 'T12:00:00Z');
     const phaseIdx = [], dayIdx = [];
     const phases = [], events = [];
     items.forEach((x, k) => {
       const label = String(k + 1), tone = x.ret >= 0 ? 'up' : 'down', active = k === openEvent;
-      if (x.phase) { phaseIdx.push(k); phases.push({ from: noon(x.from), to: noon(x.to), label, title: x.title, short: x.short, tone: x.dir > 0 ? 'up' : 'down', active, size: Math.abs(x.bench ?? x.ret), tip: phaseTip(x), note: `${x.title} (${spanLabel(x.from, x.to)})` }); }
+      if (x.phase) {
+        phaseIdx.push(k);
+        const whole = noon(x.from) >= pts[0].t - DAY / 2; // a phase that began before the chart did more than the chart shows
+        phases.push({ from: noon(x.from), to: noon(x.to), label, title: x.title, short: x.short, tone: x.dir > 0 ? 'up' : 'down', active, size: Math.abs(x.bench ?? x.ret), tip: phaseTip(x),
+          value: whole ? { of: isDepot ? 'Depot' : 'Kurs', text: pct(x.ret * 100, { decimals: 1 }), tone: x.ret >= 0 ? 'up' : 'down' } : null,
+          note: [`${x.title} (${spanLabel(x.from, x.to)})`, `${isDepot ? 'Depot' : 'Kurs'} in dieser Zeit ${impactText(x, base)}`] });
+      }
       else { dayIdx.push(k); events.push({ t: noon(x.day), label, tone, active, tip: eventTip(x, base) }); }
     });
     const sumOf = (m, type) => m.items.filter((x) => x.type === type).reduce((n, x) => n + Math.abs(x.amount), 0);
@@ -390,6 +410,7 @@ export function chartCard(o) {
       }
       chart.set({
         series, ...lanes, measureKey, domain,
+        quietPhases: isHist, // the line contains new money: the colour of a phase would contradict it
         measure: (i, j) => {
           const m = flows ? dietz(pts, i, j) : { gain: pts[j].v - pts[i].v, flow: 0, pct: pts[i].v ? (pts[j].v / pts[i].v - 1) * 100 : 0 };
           const y = isPrice ? perYear(m.pct, pts[j].t - pts[i].t) : undefined;
@@ -413,7 +434,7 @@ export function chartCard(o) {
     }
     note.textContent = [note.textContent,
       trades.length ? 'Die Striche über dem Chart sind deine Trades: Käufe nach oben, Verkäufe nach unten, je höher, desto größer. Liegen mehrere dicht beieinander, teilen sie sich einen Strich.' : '',
-      isHistory() && p.events ? 'Markierte Zeitspannen sind große Marktbewegungen mit bekanntem Grund. Tage ohne klaren Grund werden nicht markiert.' : '',
+      isHistory() && p.events ? `Die Balken unter dem Chart sind große Marktbewegungen mit bekanntem Grund. ${isDepot ? 'Daneben steht, was dein Depot in dieser Zeit gemacht hat, ohne neu investiertes Geld.' : 'Daneben steht, was der Kurs in dieser Zeit gemacht hat.'} Zeigst du auf einen Namen, färbt sich der Abschnitt. Tage ohne klaren Grund werden nicht markiert.` : '',
       'Im Chart mit gedrückter Maustaste von einem Punkt zum anderen ziehen zeigt die Entwicklung dazwischen. Ein Klick entfernt die Messung.'].filter(Boolean).join(' ');
     renderEventList(items, phaseIdx);
   }
@@ -447,10 +468,11 @@ export function chartCard(o) {
         const open = k === openEvent;
         const mark = x.phase ? phaseIdx.indexOf(k) : -1;
         const why = x.phase ? x.reason : dayReason(x);
+        const who = x.phase ? [moversText(x, base), newMoneyText(x, base)].filter(Boolean).join(' ') : '';
         return h('div', { class: 'ev-row' + (open ? ' open' : ''), 'data-k': k, onpointerenter: () => { if (mark >= 0) chart.mark(mark); }, onpointerleave: () => chart.mark(-1) },
           h('button', { type: 'button', class: 'ev-head', 'aria-expanded': String(open), onclick: () => { openEvent = open ? -1 : k; draw(); } },
             h('span', { class: `ev-num ${x.phase ? 'span ' : ''}${(x.phase ? x.dir : x.ret) >= 0 ? 'up' : 'down'}` }, String(k + 1)),
-            h('span', { class: 'ev-title' }, h('b', null, x.title), h('span', { class: 'ev-date mute small' }, x.phase ? spanLabel(x.from, x.to) : dayLabel(x.day)), why ? h('span', { class: 'ev-why small' }, why) : null),
+            h('span', { class: 'ev-title' }, h('b', null, x.title), h('span', { class: 'ev-date mute small' }, x.phase ? spanLabel(x.from, x.to) : dayLabel(x.day)), why ? h('span', { class: 'ev-why small' }, why) : null, who ? h('span', { class: 'ev-who small' }, who) : null),
             h('span', { class: 'ev-impact' }, h('b', { class: cls(x.ret) }, impactText(x, base)), Number.isFinite(x.bench) ? h('span', { class: 'mute small' }, `${current.events.benchName} ${pct(x.bench * 100)}`) : null)),
           open ? eventDetail(x, base) : null);
       }),

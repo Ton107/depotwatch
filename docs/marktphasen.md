@@ -1,12 +1,20 @@
 # Marktphasen im Chart
 
-Depotwatch markiert in Charts ab „1M“ die großen Bewegungen am Markt als Zeitspanne, zusammen mit dem Grund. Diese Seite erklärt, wann eine Phase erscheint und woher die Gründe kommen.
+Depotwatch markiert in Charts ab „1M“ die großen Bewegungen am Markt als Zeitspanne, zusammen mit dem Grund und dem, was dein Depot in dieser Zeit gemacht hat. Diese Seite erklärt, was du siehst, wann eine Phase erscheint und woher die Gründe kommen.
+
+## Was du siehst
+
+- **Balken und Name unter dem Chart:** Der Balken zeigt den Zeitraum. Rot heißt, der Markt ist gefallen, grün, er ist gestiegen.
+- **Zahl unter dem Namen:** das Ergebnis deines Depots in dieser Zeit, ohne neu investiertes Geld. Bei Einzelwerten ist es die Kursentwicklung. Hat eine Phase schon vor dem gezeigten Zeitraum begonnen, steht die Zahl nur in der Liste darunter, weil der Chart dann nur einen Teil zeigt.
+- **Farbige Fläche:** in „Rendite“ und bei Einzelwerten. In „Wert“ enthält die Linie auch dein neu eingezahltes Geld und kann deshalb mitten in einer Verlustphase steigen. Dort bleibt der Chart ruhig, und der Abschnitt färbt sich erst, wenn du auf seinen Namen zeigst.
+- **Liste „Was den Chart bewegt hat“:** der Grund, die Positionen, die am meisten gekostet oder gebracht haben, und ein Hinweis, wenn die Linie nur wegen neuer Käufe gegen das Ergebnis läuft.
 
 ## Wann eine Phase erscheint
 
 1. **Es gibt einen bekannten Grund.** Entweder steht die Phase in der eingebauten Liste (unten), oder der Vergleichsindex ist um mindestens 7 % gefallen und die Schlagzeilen dieser Zeit drehen sich klar um ein Thema (mindestens ein Viertel aller Titel und deutlich mehr als das nächste Thema).
-2. **Die Bewegung war wirklich groß.** Der Vergleichsindex muss sich in deiner Basiswährung um mindestens 4,5 % bewegt haben oder dein Depot um mindestens 7 %. Bei Schocks von ein bis zwei Tagen reichen 1,8 % im Index oder 3 % im Depot. Im Chart eines Einzelwerts zählt dessen eigene Bewegung (ab 12 %, bei Schocks 5 %), und der Index muss in dieselbe Richtung gelaufen sein.
-3. **Sie passt in den Zeitraum.** Je nach Zeitraum erscheinen zwei bis sechs Phasen, die stärksten zuerst. Ein Abverkauf zählt dabei mehr als eine gleich große Erholung. Phasen überlappen sich nie.
+2. **Die Bewegung war wirklich groß.** Der Vergleichsindex muss sich in deiner Basiswährung um mindestens 4,5 % bewegt haben oder dein Depot um mindestens 7 %. Bei Schocks von ein bis zwei Tagen reichen 1,8 % im Index oder 3 % im Depot.
+3. **Markt und Depot liefen in dieselbe Richtung.** Der Index muss mindestens 1,5 % mitgegangen sein und dein Depot mindestens 2 % (bei Schocks 0,5 % und 1 %). Fällt nur eine deiner Positionen, während der Markt ruhig bleibt, erklärt ein Marktgrund nichts, und es erscheint keine Phase. Dasselbe gilt für eine Rally, die an deinem Depot vorbeiging. Im Chart eines Einzelwerts zählt dessen eigene Bewegung (ab 12 %, bei Schocks 5 %), und der Index muss mitgelaufen sein.
+4. **Sie passt in den Zeitraum.** Je nach Zeitraum erscheinen zwei bis sechs Phasen, die stärksten zuerst. Ein Abverkauf zählt dabei mehr als eine gleich große Erholung. Phasen überlappen sich nie.
 
 Anfang und Ende rücken auf das tatsächliche Hoch und Tief deines Vergleichsindex, höchstens fünf Tage neben das Datum in der Liste.
 
