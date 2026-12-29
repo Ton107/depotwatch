@@ -667,8 +667,6 @@ td.wl-name { min-width: 240px; max-width: 380px; white-space: normal; }
 /* ---- chart: market phases, trade strip, held stretches ---- */
 .phase { opacity: .08; transition: opacity .12s; }
 .phase.hover, .phase.on { opacity: .2; }
-.phase.quiet { opacity: 0; }
-.phase.quiet.hover, .phase.quiet.on { opacity: .14; }
 .phase-tag { cursor: pointer; outline: none; }
 .phase-tag:focus-visible rect:nth-of-type(2) { stroke-width: 3; }
 .phase-tag text { pointer-events: none; }

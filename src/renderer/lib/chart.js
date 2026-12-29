@@ -12,7 +12,6 @@ import { h, clear } from './dom.js';
  *   phases: [{ from, to, label, title, short, value, tone, active, size, tip: [lines], note }]   shaded
  *     time spans with a (short) name under the plot; value = { of, text } what the span did ("Depot",
  *     "−8,2 %"), shown under the name if there is room; note = lines for the tooltip inside the span
- *   quietPhases: no shading until a phase is picked by its name, for lines that do not show its move
  *   trades: [{ t, buy, sell, ... }]   own trades: small bars above the plot, buys up, sells down;
  *     trades closer than a few pixels share one bar
  *   tradeTip: trades => [lines],   tooltip of one bar
@@ -88,7 +87,7 @@ export function lineChart(box) {
     const phaseGeo = phases.map(({ ph, k }) => {
       const a = X(idxOf(Math.max(ph.from, t0))), b = X(idxOf(Math.min(ph.to, t1)));
       const w = Math.max(5, b - a), x1 = Math.min(a, W - padR - w), color = ph.tone === 'up' ? 'var(--up)' : 'var(--down)';
-      const el = S('rect', { x: x1, y: padT, width: w, height: H - padT - padB, class: 'phase' + (cfg.quietPhases ? ' quiet' : '') + (ph.active ? ' on' : '') }, { fill: color });
+      const el = S('rect', { x: x1, y: padT, width: w, height: H - padT - padB, class: 'phase' + (ph.active ? ' on' : '') }, { fill: color });
       const bar = S('rect', { x: x1, y: H - padB, width: w, height: 3, rx: 1.5 }, { fill: color });
       svg.append(el, bar);
       return { ph, k, x1, x2: x1 + w, el, color };
@@ -116,7 +115,7 @@ export function lineChart(box) {
       const line = (list) => list.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join('');
       const d = line(pts);
       if (src.some((p) => p.h !== undefined)) { drawHeld(s, src, pts, line); return; }
-      if (s.area && (!phaseGeo.length || cfg.quietPhases)) { // next to shaded phases a second colour would only mix
+      if (s.area) {
         svg.append(S('path', { d: `${d}L${pts[pts.length - 1][0].toFixed(1)},${H - padB}L${pts[0][0].toFixed(1)},${H - padB}Z` }, { fill: s.color, opacity: 0.08 }));
       }
       svg.append(S('path', { d, 'stroke-dasharray': s.dash || '' }, { fill: 'none', stroke: s.color, strokeWidth: s.width || 2, strokeLinejoin: 'round', strokeLinecap: 'round' }));
@@ -324,11 +323,11 @@ export function lineChart(box) {
   }
 
   /** Highlights one phase (or none with -1), from the chart itself or from the list below it. */
-  let marked = -1, along = false;
-  function markPhase(k, byLine = false) { // byLine: the pointer follows the line, nobody asked for the phase itself
-    if (!geo || (k === marked && byLine === along)) return;
-    marked = k; along = byLine;
-    for (const g of geo.phaseGeo) g.el.classList.toggle('hover', g.k === k && !(byLine && cfg.quietPhases));
+  let marked = -1;
+  function markPhase(k) {
+    if (!geo || k === marked) return;
+    marked = k;
+    for (const g of geo.phaseGeo) g.el.classList.toggle('hover', g.k === k);
     cfg.onHover && cfg.onHover(k);
   }
 
@@ -391,7 +390,7 @@ export function lineChart(box) {
       }
     }
     const inside = geo.phaseGeo.find((q) => x >= q.x1 - 1 && x <= q.x2 + 1);
-    markPhase(inside ? inside.k : -1, true);
+    markPhase(inside ? inside.k : -1);
     const i = geo.indexAt(x);
     const p = geo.main[i];
     const px = geo.X(i), py = geo.Y(p.v);

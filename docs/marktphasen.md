@@ -4,9 +4,9 @@ Depotwatch markiert in Charts ab „1M“ die großen Bewegungen am Markt als Ze
 
 ## Was du siehst
 
-- **Balken und Name unter dem Chart:** Der Balken zeigt den Zeitraum. Rot heißt, der Markt ist gefallen, grün, er ist gestiegen.
-- **Zahl unter dem Namen:** das Ergebnis deines Depots in dieser Zeit, ohne neu investiertes Geld. Bei Einzelwerten ist es die Kursentwicklung. Hat eine Phase schon vor dem gezeigten Zeitraum begonnen, steht die Zahl nur in der Liste darunter, weil der Chart dann nur einen Teil zeigt.
-- **Farbige Fläche:** in „Rendite“ und bei Einzelwerten. In „Wert“ enthält die Linie auch dein neu eingezahltes Geld und kann deshalb mitten in einer Verlustphase steigen. Dort bleibt der Chart ruhig, und der Abschnitt färbt sich erst, wenn du auf seinen Namen zeigst.
+- **Farbige Zeitspanne:** Rot heißt, der Markt ist in dieser Zeit gefallen, grün, er ist gestiegen.
+- **Zahl unter dem Namen:** das Ergebnis deines Depots in dieser Zeit, ohne neu investiertes Geld. Bei Einzelwerten ist es die Kursentwicklung. Hat eine Phase schon vor dem gezeigten Zeitraum begonnen oder ist es im Chart zu eng, steht die Zahl nur in der Liste darunter.
+- **Warum die Linie in einem roten Abschnitt steigen kann:** In „Wert“ steckt auch dein neu eingezahltes Geld in der Linie. Kaufst du mitten in einem Abverkauf nach, steigt der Wert, obwohl dein Depot verliert. In „Rendite“ zählt neues Geld nicht mit, dort fällt die Linie.
 - **Liste „Was den Chart bewegt hat“:** der Grund, die Positionen, die am meisten gekostet oder gebracht haben, und ein Hinweis, wenn die Linie nur wegen neuer Käufe gegen das Ergebnis läuft.
 
 ## Wann eine Phase erscheint

@@ -410,7 +410,6 @@ export function chartCard(o) {
       }
       chart.set({
         series, ...lanes, measureKey, domain,
-        quietPhases: isHist, // the line contains new money: the colour of a phase would contradict it
         measure: (i, j) => {
           const m = flows ? dietz(pts, i, j) : { gain: pts[j].v - pts[i].v, flow: 0, pct: pts[i].v ? (pts[j].v / pts[i].v - 1) * 100 : 0 };
           const y = isPrice ? perYear(m.pct, pts[j].t - pts[i].t) : undefined;
@@ -434,7 +433,7 @@ export function chartCard(o) {
     }
     note.textContent = [note.textContent,
       trades.length ? 'Die Striche über dem Chart sind deine Trades: Käufe nach oben, Verkäufe nach unten, je höher, desto größer. Liegen mehrere dicht beieinander, teilen sie sich einen Strich.' : '',
-      isHistory() && p.events ? `Die Balken unter dem Chart sind große Marktbewegungen mit bekanntem Grund. ${isDepot ? 'Daneben steht, was dein Depot in dieser Zeit gemacht hat, ohne neu investiertes Geld.' : 'Daneben steht, was der Kurs in dieser Zeit gemacht hat.'} Zeigst du auf einen Namen, färbt sich der Abschnitt. Tage ohne klaren Grund werden nicht markiert.` : '',
+      isHistory() && p.events ? `Markierte Zeitspannen sind große Marktbewegungen mit bekanntem Grund. Unter dem Namen steht, was ${isDepot ? 'dein Depot in dieser Zeit gemacht hat, ohne neu investiertes Geld' : 'der Kurs in dieser Zeit gemacht hat'}. Tage ohne klaren Grund werden nicht markiert.` : '',
       'Im Chart mit gedrückter Maustaste von einem Punkt zum anderen ziehen zeigt die Entwicklung dazwischen. Ein Klick entfernt die Messung.'].filter(Boolean).join(' ');
     renderEventList(items, phaseIdx);
   }
